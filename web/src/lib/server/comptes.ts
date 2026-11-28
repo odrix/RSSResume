@@ -348,20 +348,23 @@ export class Comptes {
 
 	/** Garde le vote d'un profil sur une journée, au nom du profil et non du compte : un
 	 * destinataire de la lettre vote par le lien signé sans avoir de compte. Un second vote
-	 * sur la même journée remplace le premier, comme côté API. */
+	 * sur la même journée remplace le premier, comme côté API, et porte la date du jour. */
 	noterRetour(username: string, journee: string, avis: Avis): void {
+		const voteLe = new Date(this.maintenant()).toISOString().slice(0, 10);
 		this.base
 			.prepare(
-				`INSERT INTO retours (username, journee, avis) VALUES (?, ?, ?)
-				ON CONFLICT (username, journee) DO UPDATE SET avis = excluded.avis`
+				`INSERT INTO retours (username, journee, avis, vote_le) VALUES (?, ?, ?, ?)
+				ON CONFLICT (username, journee) DO UPDATE SET avis = excluded.avis, vote_le = excluded.vote_le`
 			)
-			.run(username, journee, avis);
+			.run(username, journee, avis, voteLe);
 	}
 
+	/** Les retours donnés dans les 7 derniers jours, par date de vote et non par journée du
+	 * digest : un vote récent sur une vieille lettre compte. */
 	retoursSeptJours(username: string): number {
 		const debut = new Date(this.maintenant() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 		const ligne = this.base
-			.prepare('SELECT COUNT(*) AS nombre FROM retours WHERE username = ? AND journee >= ?')
+			.prepare('SELECT COUNT(*) AS nombre FROM retours WHERE username = ? AND vote_le >= ?')
 			.get(username, debut) as { nombre: number };
 		return ligne.nombre;
 	}

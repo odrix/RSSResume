@@ -134,7 +134,7 @@ describe('Comptes', () => {
 
 	it('monte le schéma jusqu’à la version des écoutes et retours', () => {
 		const base = ouvrirBase(':memory:');
-		expect(base.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 });
+		expect(base.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
 	});
 
 	it('compte une consultation une fois par compte et par jour', () => {
@@ -187,9 +187,23 @@ describe('Comptes', () => {
 			base.prepare("SELECT avis FROM retours WHERE username = 'bea' AND journee = '2026-11-22'").get()
 		).toEqual({ avis: 'pas_utile' });
 
+		// vote_le porte la date du vote, pas la journée du digest.
+		expect(
+			base.prepare("SELECT vote_le FROM retours WHERE username = 'bea' AND journee = '2026-11-22'").get()
+		).toEqual({ vote_le: '2026-11-23' });
+
 		// Hors des sept derniers jours, le retour ne compte plus.
 		h.t += 8 * 24 * 60 * 60 * 1000;
 		expect(comptes.retoursSeptJours('bea')).toBe(0);
+	});
+
+	it('compte un retour récent sur une vieille journée par sa date de vote', () => {
+		const h = { t: Date.parse('2026-11-23T10:00:00Z') };
+		const { comptes } = monter(() => h.t);
+
+		// Un vote donné aujourd'hui sur une lettre vieille de 10 jours compte dans les 7 jours.
+		comptes.noterRetour('bea', '2026-11-13', 'utile');
+		expect(comptes.retoursSeptJours('bea')).toBe(1);
 	});
 });
 

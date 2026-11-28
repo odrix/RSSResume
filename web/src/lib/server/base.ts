@@ -146,7 +146,14 @@ const MIGRATIONS = [
 		avis TEXT NOT NULL CHECK (avis IN ('utile', 'pas_utile')),
 		PRIMARY KEY (username, journee)
 	);
-	CREATE INDEX retours_journee ON retours (journee);`
+	CREATE INDEX retours_journee ON retours (journee);`,
+
+	// La date du vote, pour compter les retours des 7 derniers jours par jour de vote et non
+	// par journée du digest : un vote donné aujourd'hui sur une lettre vieille de 8 jours est
+	// un retour récent. Les lignes d'avant la migration prennent leur journée comme date.
+	`ALTER TABLE retours ADD COLUMN vote_le TEXT;
+	UPDATE retours SET vote_le = journee WHERE vote_le IS NULL;
+	CREATE INDEX retours_vote_le ON retours (vote_le);`
 ];
 
 /** `:memory:` pour les tests ; un chemin de fichier sinon, dont le dossier est créé. */
