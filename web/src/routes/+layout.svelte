@@ -15,7 +15,7 @@
 		if (!data.utilisateur) return;
 		return marquerLesEcoutes(lecteur);
 	});
-	let stylePage = $state<'brutal' | 'minimaliste' | 'material'>('brutal');
+	let stylePage = $state<'brutal' | 'minimaliste' | 'flat'>('brutal');
 	let menuOuvert = $state(false);
 
 	function basculerMenu(): void {
@@ -26,7 +26,7 @@
 		menuOuvert = false;
 	}
 
-	function appliquerStyle(style: 'brutal' | 'minimaliste' | 'material'): void {
+	function appliquerStyle(style: 'brutal' | 'minimaliste' | 'flat'): void {
 		stylePage = style;
 		document.documentElement.dataset.stylePage = style;
 		localStorage.setItem('rssresume-style-page', style);
@@ -34,7 +34,7 @@
 
 	function changerStyle(evenement: Event): void {
 		const select = evenement.currentTarget as HTMLSelectElement;
-		const styles = ['brutal', 'minimaliste', 'material'] as const;
+		const styles = ['brutal', 'minimaliste', 'flat'] as const;
 		const choix = select.value as (typeof styles)[number];
 		appliquerStyle(styles.includes(choix) ? choix : 'brutal');
 	}
@@ -49,8 +49,8 @@
 			appliquerStyle('minimaliste');
 			return;
 		}
-		if (enregistre === 'material') {
-			appliquerStyle('material');
+		if (enregistre === 'flat' || enregistre === 'material') {
+			appliquerStyle('flat');
 			return;
 		}
 		appliquerStyle('brutal');
@@ -82,7 +82,7 @@
 						<select value={stylePage} onchange={changerStyle}>
 							<option value="brutal">Brutal</option>
 							<option value="minimaliste">Minimaliste</option>
-							<option value="material">Material</option>
+							<option value="flat">Flat</option>
 						</select>
 					</label>
 				{/if}

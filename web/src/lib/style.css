@@ -710,9 +710,9 @@ th {
 	box-shadow: none;
 }
 
-/* Variante material : inspiration Material Design, panneau bleu nuit #001f3f,
-   accents vert lime #dbe64c, coins arrondis et ombres portées douces. */
-:root[data-style-page='material'] {
+/* Variante flat : aplats sans ombre, panneau bleu nuit #001f3f et accents vert lime
+   #dbe64c, arrondis légers de 10px. Le menu desktop garde ses boutons d'avant. */
+:root[data-style-page='flat'] {
 	--fond: #eef1f6;
 	--surface: #ffffff;
 	--surface-jaune: #dbe64c;
@@ -727,258 +727,230 @@ th {
 	--erreur-fond: #fce9e7;
 	--succes: #1e7e34;
 	--succes-fond: #e6f4ea;
-	--rayon: 12px;
-	--ombre: 0 1px 3px rgba(0, 31, 63, 0.14), 0 6px 18px rgba(0, 31, 63, 0.1);
+	--rayon: 10px;
+	--ombre: none;
 	color-scheme: light;
 }
 
-:root[data-style-page='material'] body {
+:root[data-style-page='flat'] body {
 	background: var(--fond);
 	font-family: Roboto, 'Helvetica Neue', Arial, Helvetica, sans-serif;
 	font-weight: 400;
 }
 
-:root[data-style-page='material'] body::after {
+:root[data-style-page='flat'] body::after {
 	background: var(--accent);
 	height: 4px;
 }
 
-:root[data-style-page='material'] h1,
-:root[data-style-page='material'] h2,
-:root[data-style-page='material'] h3,
-:root[data-style-page='material'] legend,
-:root[data-style-page='material'] .marque {
+:root[data-style-page='flat'] h1,
+:root[data-style-page='flat'] h2,
+:root[data-style-page='flat'] h3,
+:root[data-style-page='flat'] legend,
+:root[data-style-page='flat'] .marque {
 	font-family: Roboto, 'Helvetica Neue', Arial, Helvetica, sans-serif;
 	text-transform: none;
 	letter-spacing: -0.01em;
 }
 
-:root[data-style-page='material'] h1 {
+:root[data-style-page='flat'] h1 {
 	font-size: clamp(2.2rem, 5vw, 3.4rem);
 	font-weight: 700;
 	line-height: 1.1;
 	max-width: 22ch;
 }
 
-:root[data-style-page='material'] h2 {
+:root[data-style-page='flat'] h2 {
 	font-weight: 700;
 	font-size: clamp(1.35rem, 2.6vw, 1.8rem);
 }
 
-:root[data-style-page='material'] a {
+:root[data-style-page='flat'] a {
 	color: var(--texte);
 	text-decoration-thickness: 1px;
 }
 
-:root[data-style-page='material'] .entete {
+/* Le menu desktop garde les boutons du style brutal : seule la couleur du panneau change. */
+:root[data-style-page='flat'] .entete {
 	background: var(--bleu-noir);
 	border-right: 0;
-	box-shadow: 2px 0 12px rgba(0, 31, 63, 0.25);
 }
 
-:root[data-style-page='material'] .marque {
+:root[data-style-page='flat'] .marque {
 	font-size: 1.6rem;
 	font-weight: 700;
 	border-bottom: 1px solid rgba(255, 255, 255, 0.18);
 }
 
-:root[data-style-page='material'] .entete nav > a:not(.marque) {
-	background: transparent;
-	border: 0;
-	border-radius: 8px;
-	box-shadow: none;
-	color: rgba(255, 255, 255, 0.85);
-	font-weight: 500;
-	text-transform: none;
-	transition: background 150ms ease, color 150ms ease;
-}
-
-:root[data-style-page='material'] .entete nav > a:not(.marque):hover {
-	transform: none;
-	box-shadow: none;
-	background: rgba(255, 255, 255, 0.1);
-	color: #fff;
-}
-
-:root[data-style-page='material'] .entete nav > a:not(.marque)[aria-current='page'] {
-	transform: none;
-	box-shadow: none;
-	background: var(--accent);
-	color: var(--accent-texte);
-	font-weight: 700;
-}
-
-:root[data-style-page='material'] .deconnexion {
+:root[data-style-page='flat'] .deconnexion {
 	border-bottom: 1px solid rgba(255, 255, 255, 0.18);
 }
 
-:root[data-style-page='material'] .choix-style {
+:root[data-style-page='flat'] .choix-style {
 	border: 1px solid rgba(255, 255, 255, 0.25);
 	text-transform: none;
 	font-size: 0.85rem;
 }
 
-:root[data-style-page='material'] .choix-style select {
+:root[data-style-page='flat'] .choix-style select {
 	border: 0;
-	border-radius: 8px;
+	border-radius: var(--rayon);
 	box-shadow: none;
 	background: rgba(255, 255, 255, 0.95);
 	text-transform: none;
 }
 
-:root[data-style-page='material'] .burger {
+:root[data-style-page='flat'] .burger {
 	border: 1px solid rgba(255, 255, 255, 0.4);
-	border-radius: 8px;
+	border-radius: var(--rayon);
 	background: #fff;
 	box-shadow: none;
 }
 
-:root[data-style-page='material'] .carte {
+:root[data-style-page='flat'] .carte {
 	background: var(--surface);
 	border: 1px solid var(--bord);
 	border-radius: var(--rayon);
 	box-shadow: var(--ombre);
 }
 
-:root[data-style-page='material'] input,
-:root[data-style-page='material'] textarea,
-:root[data-style-page='material'] select {
+:root[data-style-page='flat'] input,
+:root[data-style-page='flat'] textarea,
+:root[data-style-page='flat'] select {
 	font-weight: 400;
 	border: 1px solid #c2ccd9;
-	border-radius: 8px;
+	border-radius: var(--rayon);
 	padding: 0.7rem 0.85rem;
 }
 
-:root[data-style-page='material'] input:focus-visible,
-:root[data-style-page='material'] textarea:focus-visible,
-:root[data-style-page='material'] select:focus-visible,
-:root[data-style-page='material'] button:focus-visible,
-:root[data-style-page='material'] a:focus-visible {
+:root[data-style-page='flat'] input:focus-visible,
+:root[data-style-page='flat'] textarea:focus-visible,
+:root[data-style-page='flat'] select:focus-visible,
+:root[data-style-page='flat'] button:focus-visible,
+:root[data-style-page='flat'] a:focus-visible {
 	outline: 3px solid var(--bleu-noir);
 	outline-offset: 2px;
 }
 
-:root[data-style-page='material'] button,
-:root[data-style-page='material'] .bouton {
+:root[data-style-page='flat'] button,
+:root[data-style-page='flat'] .bouton {
 	font-family: Roboto, 'Helvetica Neue', Arial, Helvetica, sans-serif;
 	font-weight: 700;
 	letter-spacing: 0.05em;
 	border: 0;
-	border-radius: 8px;
-	box-shadow: 0 1px 3px rgba(0, 31, 63, 0.2), 0 3px 8px rgba(0, 31, 63, 0.12);
-	transition: box-shadow 150ms ease, transform 150ms ease, background 150ms ease;
+	border-radius: var(--rayon);
+	box-shadow: none;
 }
 
-:root[data-style-page='material'] button:hover,
-:root[data-style-page='material'] .bouton:hover {
-	transform: translateY(-1px);
-	box-shadow: 0 3px 6px rgba(0, 31, 63, 0.22), 0 8px 16px rgba(0, 31, 63, 0.14);
+:root[data-style-page='flat'] button:hover,
+:root[data-style-page='flat'] .bouton:hover {
+	transform: none;
 }
 
-:root[data-style-page='material'] button.secondaire {
+:root[data-style-page='flat'] button.secondaire {
 	background: var(--surface);
 	color: var(--texte);
 	border: 1px solid var(--bord);
 }
 
-:root[data-style-page='material'] .message {
+:root[data-style-page='flat'] .message {
 	border: 1px solid var(--bord);
-	border-radius: 8px;
+	border-radius: var(--rayon);
 	box-shadow: none;
 }
 
-:root[data-style-page='material'] .table-defile {
+:root[data-style-page='flat'] .table-defile {
 	border: 1px solid var(--bord);
 	border-radius: var(--rayon);
 	box-shadow: var(--ombre);
 	overflow: hidden;
 }
 
-:root[data-style-page='material'] th,
-:root[data-style-page='material'] td {
+:root[data-style-page='flat'] th,
+:root[data-style-page='flat'] td {
 	border-bottom: 1px solid #e4e9f0;
 }
 
-:root[data-style-page='material'] .journee {
+:root[data-style-page='flat'] .journee {
 	border: 1px solid var(--bord);
 	border-radius: var(--rayon);
 	box-shadow: var(--ombre);
 }
 
-:root[data-style-page='material'] .journee-premiere {
+:root[data-style-page='flat'] .journee-premiere {
 	background: var(--bleu-noir);
 	border: 0;
 	color: #fff;
-	box-shadow: 0 4px 10px rgba(0, 31, 63, 0.3), 0 12px 28px rgba(0, 31, 63, 0.22);
+	box-shadow: none;
 }
 
-:root[data-style-page='material'] .journee-premiere .titre-carte {
+:root[data-style-page='flat'] .journee-premiere .titre-carte {
 	border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-:root[data-style-page='material'] .journee-premiere h2 {
+:root[data-style-page='flat'] .journee-premiere h2 {
 	font-family: Roboto, 'Helvetica Neue', Arial, sans-serif;
 	text-transform: none;
 	letter-spacing: 0;
 	color: #fff;
 }
 
-:root[data-style-page='material'] .journee-premiere .lecture {
+:root[data-style-page='flat'] .journee-premiere .lecture {
 	border: 0;
-	border-radius: 999px;
-	box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+	border-radius: var(--rayon);
+	box-shadow: none;
 }
 
-:root[data-style-page='material'] .journee-premiere .resume-secondaire {
+:root[data-style-page='flat'] .journee-premiere .resume-secondaire {
 	border: 1px solid rgba(255, 255, 255, 0.45);
-	border-radius: 8px;
+	border-radius: var(--rayon);
 	background: transparent;
 	color: #fff;
 	box-shadow: none;
 	text-decoration: none;
 }
 
-:root[data-style-page='material'] .journee:not(.journee-premiere) h2 {
+:root[data-style-page='flat'] .journee:not(.journee-premiere) h2 {
 	font-family: Roboto, 'Helvetica Neue', Arial, sans-serif;
 	text-transform: none;
 	letter-spacing: 0;
 	font-size: 1.1rem;
 }
 
-:root[data-style-page='material'] .journee:not(.journee-premiere) .lecture {
+:root[data-style-page='flat'] .journee:not(.journee-premiere) .lecture {
 	border: 0;
-	border-radius: 50%;
-	box-shadow: var(--ombre);
+	border-radius: var(--rayon);
+	box-shadow: none;
 }
 
-:root[data-style-page='material'] .mini-lecteur {
+:root[data-style-page='flat'] .mini-lecteur {
 	background: var(--bleu-noir);
 	border-top: 0;
 	color: #fff;
-	box-shadow: 0 -2px 12px rgba(0, 31, 63, 0.3);
+	box-shadow: none;
 }
 
-:root[data-style-page='material'] .mini-lecteur .lecteur-entete strong {
+:root[data-style-page='flat'] .mini-lecteur .lecteur-entete strong {
 	font-family: Roboto, 'Helvetica Neue', Arial, sans-serif;
 	font-weight: 500;
 }
 
-:root[data-style-page='material'] .mini-lecteur .ouvrir {
+:root[data-style-page='flat'] .mini-lecteur .ouvrir {
 	color: var(--accent);
 }
 
-:root[data-style-page='material'] .mini-lecteur progress {
+:root[data-style-page='flat'] .mini-lecteur progress {
 	accent-color: var(--accent);
 }
 
-:root[data-style-page='material'] .mini-lecteur .lecture-pause {
+:root[data-style-page='flat'] .mini-lecteur .lecture-pause {
 	border: 0;
-	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+	box-shadow: none;
 }
 
-:root[data-style-page='material'] .mini-lecteur .fermer {
+:root[data-style-page='flat'] .mini-lecteur .fermer {
 	border: 1px solid rgba(255, 255, 255, 0.45);
-	border-radius: 8px;
+	border-radius: var(--rayon);
 	background: transparent;
 	color: #fff;
 	box-shadow: none;
