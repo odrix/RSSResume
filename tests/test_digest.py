@@ -11,7 +11,7 @@ from rssresume.config import AppConfig
 from rssresume.digest import DigestService
 from rssresume.models import ORIGINE_MONTAGE, Article, CategoryDigest, Link, Montage
 from rssresume.newsletter import Lettre
-from rssresume.profil import FluxExclus
+from rssresume.profil import FluxExclus, Securite
 from rssresume.summaries import SummaryGenerator
 from tests.support import (
     FakeAudioGenerator,
@@ -317,13 +317,14 @@ class CertfrRoutingTests(unittest.TestCase):
             feed_title="CERT-FR - Avis de securite",
         )
 
-    def _service(self, tmpdir, articles, routees=None, **collaborateurs):
+    def _service(self, tmpdir, articles, routees=None, securite=None, **collaborateurs):
         config = make_config(tmpdir)
         config = AppConfig(
             **{
                 **config.__dict__,
                 "categories": [self.CATEGORIE],
                 "certfr_categories": [self.CATEGORIE if routees is None else routees],
+                **({"securite": securite} if securite is not None else {}),
             }
         )
         client = FakeFreshRSSClient({self.CATEGORIE: articles})
@@ -435,6 +436,33 @@ class CertfrRoutingTests(unittest.TestCase):
 
             self.assertTrue(digest.marker_path.exists())
             self.assertIn("Aucun nouvel article", digest.summary_text)
+
+    def test_regime_aucun_leaves_the_routed_category_out_of_the_day(self):
+        """En régime « aucun », la catégorie CERT-FR n'est pas traitée du tout :
+        aucun avis de sécurité ne doit apparaître dans la journée."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, _ = self._service(
+                tmpdir,
+                [self._avis("Multiples vulnérabilités dans Keycloak (25 août 2026)")],
+                securite=Securite.AUCUN,
+            )
+
+            self.assertEqual([], service.run(DAY, send_email=False))
+
+    def test_another_regime_serves_the_routed_category_normally(self):
+        """Le garde-fou symétrique : hors du régime « aucun », la catégorie routée
+        est traitée comme avant, par le pipeline déterministe."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, _ = self._service(
+                tmpdir,
+                [self._avis("Multiples vulnérabilités dans Keycloak (25 août 2026)")],
+                securite=Securite.EXPLOITANT,
+            )
+
+            digest, = service.run(DAY, send_email=False)
+
+            self.assertEqual(self.CATEGORIE, digest.category)
+            self.assertIn("avis CERT-FR aujourd'hui", digest.summary_text)
 
 
 class AudioGlobalTests(unittest.TestCase):

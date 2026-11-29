@@ -8,6 +8,7 @@ import {
 	erreurSaisieProfil,
 	lireFormulaireProfil,
 	PROFIL_PAR_DEFAUT,
+	REGIMES,
 	saisieAReafficher,
 	slugAxe,
 	versLignes,
@@ -243,6 +244,20 @@ describe('formulaire de profil', () => {
 			{ nom: 'Nginx', alias: '' }
 		]);
 		expect(depuisLignes(versLignes(stack))).toEqual(['Traefik', { nom: 'Keycloak', alias: ['RH-SSO'] }, 'Nginx']);
+	});
+});
+
+describe('REGIMES', () => {
+	it('propose quatre régimes, dont la valeur « aucun »', () => {
+		expect(REGIMES.map((regime) => regime.valeur)).toEqual([
+			'exploitant',
+			'decideur',
+			'curieux',
+			'aucun'
+		]);
+		const aucun = REGIMES.find((regime) => regime.valeur === 'aucun')!;
+		expect(aucun.libelle).toBe('Aucun');
+		expect(aucun.explication).toContain('aucune CVE');
 	});
 });
 

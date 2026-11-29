@@ -12,8 +12,8 @@ import { triNaturel } from './journee.js';
 /** Un composant surveillé : `"Traefik"` ou `{"nom": "Keycloak", "alias": ["RH-SSO"]}`. */
 export type ComposantStack = string | { nom: string; alias?: string[] };
 
-/** Les trois degrés de détail dus aux vulnérabilités. */
-export type Securite = 'exploitant' | 'decideur' | 'curieux';
+/** Les quatre degrés de détail dus aux vulnérabilités. */
+export type Securite = 'exploitant' | 'decideur' | 'curieux' | 'aucun';
 
 /** Un régime de sécurité tel que la page le présente. */
 export interface Regime {
@@ -42,6 +42,11 @@ export const REGIMES: Regime[] = [
 		valeur: 'curieux',
 		libelle: 'Curieux',
 		explication: "vous suivez la sécurité de loin : seulement les failles exploitées ou qui font l'actualité, en une phrase."
+	},
+	{
+		valeur: 'aucun',
+		libelle: 'Aucun',
+		explication: 'aucune vulnérabilité nommée : la journée ne mentionne aucune CVE, les alertes de sécurité officielles comprises.'
 	}
 ];
 

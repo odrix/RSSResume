@@ -264,6 +264,18 @@ class SecuriteTests(unittest.TestCase):
             with self.subTest(securite=securite):
                 self.assertIs(securite, self._securite(securite.value))
 
+    def test_aucun_is_accepted(self):
+        """Le régime « aucun » : aucune vulnérabilité nommée dans la journée."""
+        self.assertIs(Securite.AUCUN, self._securite("aucun"))
+        self.assertIs(Securite.AUCUN, Securite.depuis_document("aucun", "bea"))
+
+    def test_the_error_message_lists_the_four_values(self):
+        with self.assertRaises(ValueError) as leve:
+            self._securite("expert")
+        message = str(leve.exception)
+        for valeur in ("exploitant", "decideur", "curieux", "aucun"):
+            self.assertIn(valeur, message)
+
     def test_an_unknown_value_is_refused(self):
         """Pas de casse corrigée en silence : le site relirait autre chose que la tournée."""
         for valeur in ("expert", "Decideur"):
