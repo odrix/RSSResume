@@ -136,7 +136,7 @@ h3 {
 	border-bottom: 2px solid #fff;
 }
 
-.entete nav > a:not(.marque) {
+.entete .liens-menu > a:not(.marque) {
 	background: var(--surface);
 	border: 3px solid #fff;
 	box-shadow: 5px 5px 0 #5f72a0;
@@ -146,8 +146,8 @@ h3 {
 	transition: transform 120ms ease, box-shadow 120ms ease;
 }
 
-.entete nav > a:not(.marque):hover,
-.entete nav > a:not(.marque)[aria-current='page'] {
+.entete .liens-menu > a:not(.marque):hover,
+.entete .liens-menu > a:not(.marque)[aria-current='page'] {
 	transform: translate(-2px, -2px);
 	box-shadow: 7px 7px 0 var(--accent);
 }
@@ -160,7 +160,7 @@ h3 {
 	padding-bottom: 0.75rem;
 }
 
-.entete nav > a.administration {
+.entete .liens-menu > a.administration {
 	margin-top: 0;
 }
 
@@ -447,7 +447,7 @@ th {
 	padding-bottom: 1.1rem;
 }
 
-:root[data-style-page='minimaliste'] .entete nav > a:not(.marque) {
+:root[data-style-page='minimaliste'] .entete .liens-menu > a:not(.marque) {
 	min-height: 3.25rem;
 	display: flex;
 	align-items: center;
@@ -459,8 +459,8 @@ th {
 	text-transform: none;
 }
 
-:root[data-style-page='minimaliste'] .entete nav > a:not(.marque):hover,
-:root[data-style-page='minimaliste'] .entete nav > a:not(.marque)[aria-current='page'] {
+:root[data-style-page='minimaliste'] .entete .liens-menu > a:not(.marque):hover,
+:root[data-style-page='minimaliste'] .entete .liens-menu > a:not(.marque)[aria-current='page'] {
 	transform: none;
 	border-color: var(--bord);
 	box-shadow: 3px 3px 0 #f1a600;
