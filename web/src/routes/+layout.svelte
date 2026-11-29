@@ -16,6 +16,15 @@
 		return marquerLesEcoutes(lecteur);
 	});
 	let stylePage = $state<'brutal' | 'minimaliste'>('brutal');
+	let menuOuvert = $state(false);
+
+	function basculerMenu(): void {
+		menuOuvert = !menuOuvert;
+	}
+
+	function fermerMenu(): void {
+		menuOuvert = false;
+	}
 
 	function appliquerStyle(style: 'brutal' | 'minimaliste'): void {
 		stylePage = style;
@@ -48,31 +57,40 @@
 
 <header class="entete">
 	<nav aria-label="Navigation principale">
-		<a class="marque" href="/">RSSResume</a>
-		{#if data.utilisateur}
-			<a href="/resumes">Mes résumés</a>
-			<a href="/profil">Mon profil</a>
-			<a href="/profil/compte">Mon compte</a>
-			{#if data.utilisateur.admin}
-				<label class="choix-style">
-					<span>Style de page</span>
-					<select value={stylePage} onchange={changerStyle}>
-						<option value="brutal">Brutal</option>
-						<option value="minimaliste">Minimaliste</option>
-					</select>
-				</label>
+		<div class="barre-haute">
+			<a class="marque" href="/" onclick={fermerMenu}>RSSResume</a>
+			<button type="button" class="burger" aria-expanded={menuOuvert} aria-label={menuOuvert ? 'Fermer le menu' : 'Ouvrir le menu'} onclick={basculerMenu}>
+				<span class="burger-ligne"></span>
+				<span class="burger-ligne"></span>
+				<span class="burger-ligne"></span>
+			</button>
+		</div>
+		<div class="liens-menu" class:ouvert={menuOuvert}>
+			{#if data.utilisateur}
+				<a href="/resumes" onclick={fermerMenu}>Mes résumés</a>
+				<a href="/profil" onclick={fermerMenu}>Mon profil</a>
+				<a href="/profil/compte" onclick={fermerMenu}>Mon compte</a>
+				{#if data.utilisateur.admin}
+					<label class="choix-style">
+						<span>Style de page</span>
+						<select value={stylePage} onchange={changerStyle}>
+							<option value="brutal">Brutal</option>
+							<option value="minimaliste">Minimaliste</option>
+						</select>
+					</label>
+				{/if}
+				<form method="POST" action="/deconnexion" class="deconnexion">
+					<span class="qui">{data.utilisateur.username}</span>
+					<button type="submit" class="lien">Se déconnecter</button>
+				</form>
+				{#if data.utilisateur.admin}
+					<a class="administration" href="/admin" onclick={fermerMenu}>Administration</a>
+				{/if}
+			{:else}
+				<a href="/connexion" onclick={fermerMenu}>Se connecter</a>
+				<a href="/inscription" onclick={fermerMenu}>Créer un compte</a>
 			{/if}
-			<form method="POST" action="/deconnexion" class="deconnexion">
-				<span class="qui">{data.utilisateur.username}</span>
-				<button type="submit" class="lien">Se déconnecter</button>
-			</form>
-			{#if data.utilisateur.admin}
-				<a class="administration" href="/admin">Administration</a>
-			{/if}
-		{:else}
-			<a href="/connexion">Se connecter</a>
-			<a href="/inscription">Créer un compte</a>
-		{/if}
+		</div>
 	</nav>
 </header>
 

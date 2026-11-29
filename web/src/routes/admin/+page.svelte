@@ -69,24 +69,24 @@
 			<thead>
 				<tr>
 					<th scope="col">Utilisateur</th>
-					<th scope="col">Compte</th>
-					<th scope="col">Destinataires</th>
-					<th scope="col">Profil</th>
+					<th scope="col" class="mobile-cache">Compte</th>
+					<th scope="col" class="mobile-cache">Destinataires</th>
+					<th scope="col" class="mobile-cache">Profil</th>
 					<th scope="col">Sécurité</th>
 					<th scope="col">Catégories</th>
-					<th scope="col">Inscrit</th>
-					<th scope="col">Profil modifié</th>
+					<th scope="col" class="mobile-cache">Inscrit</th>
+					<th scope="col" class="mobile-cache">Profil modifié</th>
 					<th scope="col">Dernière connexion</th>
 					<th scope="col">Consultations 7 j</th>
 					<th scope="col">Écoutes 7 j</th>
 					<th scope="col">Retours 7 j</th>
-					<th scope="col">Journées 7 j</th>
-					<th scope="col">Journées 30 j</th>
+					<th scope="col" class="mobile-cache">Journées 7 j</th>
+					<th scope="col" class="mobile-cache">Journées 30 j</th>
 					<th scope="col">Coût 7 j</th>
 					<th scope="col">Coût 30 j</th>
 					<th scope="col">Coût/résumé 7 j</th>
-					<th scope="col">Coût/résumé 30 j</th>
-					<th scope="col">État email</th>
+					<th scope="col" class="mobile-cache">Coût/résumé 30 j</th>
+					<th scope="col" class="mobile-cache">État email</th>
 					<th scope="col"><span class="visuellement-cache">Actions</span></th>
 				</tr>
 			</thead>
@@ -101,7 +101,7 @@
 							<strong>{ligne.username}</strong>
 							{#if ligne.prenom}<br /><span class="attenue">{ligne.prenom}</span>{/if}
 						</td>
-						<td>
+						<td class="mobile-cache">
 							{#if ligne.emailCompte}
 								{ligne.emailCompte}
 								{#if ligne.admin}<br /><span class="attenue">admin</span>{/if}
@@ -110,7 +110,7 @@
 								<span class="attenue">pas de compte</span>
 							{/if}
 						</td>
-						<td>
+						<td class="mobile-cache">
 							{#if ligne.modifieLe === null}
 								<span class="attenue">pas de profil</span>
 							{:else if ligne.emailsProfil.length}
@@ -119,17 +119,17 @@
 								<span class="attenue">aucun</span>
 							{/if}
 						</td>
-						<td>{ligne.profilChoisi ?? '-'}</td>
+						<td class="mobile-cache">{ligne.profilChoisi ?? '-'}</td>
 						<td>{ligne.securite ? libelleSecurite(ligne.securite) : '-'}</td>
 						<td>{ligne.categoriesLibelles === null ? (ligne.modifieLe === null ? '-' : 'toutes') : ligne.categoriesLibelles.length}</td>
-						<td>{quand(ligne.inscritLe)}</td>
-						<td>{quand(ligne.modifieLe)}</td>
+						<td class="mobile-cache">{quand(ligne.inscritLe)}</td>
+						<td class="mobile-cache">{quand(ligne.modifieLe)}</td>
 						<td>{quand(ligne.derniereConnexionLe)}</td>
 						<td>{ligne.consultations7j}</td>
 						<td>{ligne.ecoutes7j}</td>
 						<td>{ligne.retours7j}</td>
-						<td>{ligne.journees7j}</td>
-						<td>{ligne.journees30j}</td>
+						<td class="mobile-cache">{ligne.journees7j}</td>
+						<td class="mobile-cache">{ligne.journees30j}</td>
 						<td>
 							{c7.montant} {c7.devise}
 							{#if c7.note}<br /><span class="attenue">{c7.note}</span>{/if}
@@ -139,8 +139,8 @@
 							{#if c30.note}<br /><span class="attenue">{c30.note}</span>{/if}
 						</td>
 						<td>{par7.montant} {par7.devise}</td>
-						<td>{par30.montant} {par30.devise}</td>
-						<td>{ligne.desabonne ? 'désabonné' : ligne.modifieLe === null ? 'sans profil' : 'actif'}</td>
+						<td class="mobile-cache">{par30.montant} {par30.devise}</td>
+						<td class="mobile-cache">{ligne.desabonne ? 'désabonné' : ligne.modifieLe === null ? 'sans profil' : 'actif'}</td>
 						<td><a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a></td>
 					</tr>
 				{/each}
@@ -298,5 +298,13 @@
 		height: 1px;
 		overflow: hidden;
 		clip-path: inset(50%);
+	}
+
+	/* Sur mobile, seules les colonnes essentielles restent visibles :
+	 * le tableau défile sinon horizontalement de façon illisible. */
+	@media (max-width: 900px) {
+		.mobile-cache {
+			display: none;
+		}
 	}
 </style>

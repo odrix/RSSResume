@@ -429,27 +429,16 @@
 	}
 
 	@media (max-width: 1100px) {
-		.journees {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-
 		.journee {
 			min-height: 16.5rem;
 		}
 	}
 
-	@media (max-width: 1500px) {
-		.journees {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-	}
-
-	@media (max-width: 520px) {
-		.journees {
-			grid-template-columns: 1fr;
-		}
-
+	/* Mobile portrait : une carte sur toute la largeur.
+	 * Mobile paysage : deux cartes côte à côte. */
+	@media (max-width: 900px) {
 		.journee {
+			width: 100%;
 			min-height: 15rem;
 		}
 
@@ -465,6 +454,12 @@
 
 		.stats-journee {
 			font-size: 0.95rem;
+		}
+	}
+
+	@media (max-width: 900px) and (orientation: landscape) {
+		.journee {
+			width: calc(50% - 0.625rem);
 		}
 	}
 </style>
