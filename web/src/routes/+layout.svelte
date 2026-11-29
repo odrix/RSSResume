@@ -15,7 +15,7 @@
 		if (!data.utilisateur) return;
 		return marquerLesEcoutes(lecteur);
 	});
-	let stylePage = $state<'brutal' | 'minimaliste'>('brutal');
+	let stylePage = $state<'brutal' | 'minimaliste' | 'material'>('brutal');
 	let menuOuvert = $state(false);
 
 	function basculerMenu(): void {
@@ -26,7 +26,7 @@
 		menuOuvert = false;
 	}
 
-	function appliquerStyle(style: 'brutal' | 'minimaliste'): void {
+	function appliquerStyle(style: 'brutal' | 'minimaliste' | 'material'): void {
 		stylePage = style;
 		document.documentElement.dataset.stylePage = style;
 		localStorage.setItem('rssresume-style-page', style);
@@ -34,7 +34,9 @@
 
 	function changerStyle(evenement: Event): void {
 		const select = evenement.currentTarget as HTMLSelectElement;
-		appliquerStyle(select.value === 'minimaliste' ? 'minimaliste' : 'brutal');
+		const styles = ['brutal', 'minimaliste', 'material'] as const;
+		const choix = select.value as (typeof styles)[number];
+		appliquerStyle(styles.includes(choix) ? choix : 'brutal');
 	}
 
 	onMount(() => {
@@ -45,6 +47,10 @@
 		const enregistre = localStorage.getItem('rssresume-style-page');
 		if (enregistre === 'minimaliste' || enregistre === 'maquette') {
 			appliquerStyle('minimaliste');
+			return;
+		}
+		if (enregistre === 'material') {
+			appliquerStyle('material');
 			return;
 		}
 		appliquerStyle('brutal');
@@ -76,6 +82,7 @@
 						<select value={stylePage} onchange={changerStyle}>
 							<option value="brutal">Brutal</option>
 							<option value="minimaliste">Minimaliste</option>
+							<option value="material">Material</option>
 						</select>
 					</label>
 				{/if}
