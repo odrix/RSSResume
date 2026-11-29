@@ -33,6 +33,7 @@ from rssresume.models import (
 )
 from rssresume.montage import MontageService
 from rssresume.newsletter import Abonnement, Lettre
+from rssresume.profil import Securite
 from rssresume.protocols import (
     AudioGeneratorProtocol,
     CertfrServiceProtocol,
@@ -234,7 +235,17 @@ class DigestService:
         return self._config.categories or self._freshrss_client.list_categories()
 
     def _select_categories(self) -> list[str]:
-        return self._config.categories_servies(self._categories_disponibles())
+        categories = self._config.categories_servies(self._categories_disponibles())
+        # En régime « aucun », les catégories déterministes (avis CERT-FR routés hors du
+        # pipeline LLM) sont exclues de la journée : elles ne portent que des
+        # vulnérabilités, et le régime dit qu'aucune ne doit être nommée.
+        if self._config.securite is Securite.AUCUN:
+            categories = [
+                categorie
+                for categorie in categories
+                if not self._config.est_deterministe(categorie)
+            ]
+        return categories
 
     def _build_digest(
         self,

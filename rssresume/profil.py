@@ -219,6 +219,9 @@ class Securite(enum.Enum):
     DECIDEUR = "decideur"
     #: Suit la sécurité de loin : seulement ce qui est exploité ou fait l'actualité.
     CURIEUX = "curieux"
+    #: Ne veut rien entendre des vulnérabilités : aucune CVE nommée dans la journée,
+    #: et les catégories d'avis de sécurité exclues du résumé.
+    AUCUN = "aucun"
 
     @classmethod
     def depuis_document(cls, valeur: object, origine: str) -> "Securite":
@@ -234,7 +237,7 @@ class Securite(enum.Enum):
                 return regime
         raise ChampInvalide(
             CLE_SECURITE,
-            f"{origine} : « {CLE_SECURITE} » vaut exploitant, decideur ou curieux, pas « {valeur} ».",
+            f"{origine} : « {CLE_SECURITE} » vaut exploitant, decideur, curieux ou aucun, pas « {valeur} ».",
         )
 
 

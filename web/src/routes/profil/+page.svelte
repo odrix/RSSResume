@@ -2,13 +2,15 @@
 	import {
 		AXES_PAR_DEFAUT,
 		categoriesACocher,
+		neSuitQueDesAlertes,
 		NOMBRE_MAX_AXES,
 		NOMBRE_MIN_AXES,
 		REGIMES,
 		versLignes,
 		versLignesAxes,
 		type LigneStack,
-		type ProfilSaisi
+		type ProfilSaisi,
+		type Securite
 	} from '#lib/profil.js';
 	import type { PageProps } from './$types';
 
@@ -42,6 +44,35 @@
 	/** Sans clé `categories`, le profil suit tout le catalogue : tout est coché. */
 	function suivie(libelle: string): boolean {
 		return source?.categories == null || source.categories.includes(libelle);
+	}
+
+	// Saisie en cours des deux champs qui commandent l'avertissement « aucun », relevée à la
+	// volée (`null` tant que rien n'a changé) : sans JavaScript, l'avertissement se déduit du
+	// profil affiché, avec JavaScript il suit la saisie en direct.
+	let securiteSaisie = $state<Securite | null>(null);
+	let categoriesSaisies = $state<string[] | null>(null);
+
+	/** Vrai en régime « aucun » quand seules les catégories 1 et 2 (alertes de sécurité,
+	 *  exclues de la journée dans ce régime) sont cochées : le digest serait vide. Dès qu'une
+	 *  autre catégorie est cochée, plus d'avertissement. */
+	const avertirAucun = $derived.by(() => {
+		const securite = securiteSaisie ?? source?.securite ?? 'exploitant';
+		const cochees = categoriesSaisies ?? categoriesProposees.map((c) => c.libelle).filter(suivie);
+		return (
+			!data.categories?.ouvert &&
+			categoriesProposees.length > 0 &&
+			securite === 'aucun' &&
+			neSuitQueDesAlertes(cochees)
+		);
+	});
+
+	function relireCategories(evenement: Event): void {
+		const champ = evenement.currentTarget as HTMLInputElement;
+		categoriesSaisies = champ.form
+			? Array.from(champ.form.querySelectorAll<HTMLInputElement>('input[name="categories"]:checked')).map(
+					(c) => c.value
+				)
+			: [];
 	}
 
 	const exemple = $derived(
@@ -165,12 +196,21 @@
 					name="securite"
 					value={regime.valeur}
 					checked={(source?.securite ?? 'exploitant') === regime.valeur}
+					onchange={(e) => (securiteSaisie = (e.currentTarget as HTMLInputElement).value as Securite)}
 				/>
 				<span>{regime.libelle} <span class="aide">- {regime.explication}</span></span>
 			</label>
 		{/each}
 		{#if erreurDe('securite')}<span class="erreur-champ" id="erreur-securite">{erreurDe('securite')}</span>{/if}
 	</fieldset>
+
+	{#if avertirAucun}
+		<p class="message avertissement" role="status">
+			Régime « Aucun » avec seulement les catégories 1 et 2 cochées : ce sont des alertes de
+			sécurité, elles sont exclues de votre résumé en ce régime et votre digest serait vide.
+			Cochez au moins une autre catégorie pour recevoir un digest.
+		</p>
+	{/if}
 
 	{#if data.categories?.ouvert || categoriesProposees.length}
 		<details class="bloc categories" open={erreurDe('categories') !== null}>
@@ -191,6 +231,7 @@
 							name="categories"
 							value={categorie.libelle}
 							checked={suivie(categorie.libelle)}
+							onchange={relireCategories}
 							aria-invalid={erreurDe('categories') ? 'true' : undefined}
 							aria-describedby={erreurDe('categories') ? 'erreur-categories' : undefined}
 						/>
@@ -370,6 +411,12 @@
 	.message.annonce {
 		background: var(--surface);
 		border: 1px solid var(--bord);
+	}
+
+	.message.avertissement {
+		background: var(--surface-jaune);
+		border: 1px solid var(--bord);
+		color: var(--texte);
 	}
 
 	@media (max-width: 32rem) {

@@ -445,6 +445,51 @@ class RegimeSecuriteTests(PromptCase):
         # Par mot-clé : le contrat positionnel d'avant reste celui que les doublures lisent.
         self.assertEqual(5, len(appel.args))
 
+    def test_aucun_drops_every_cve_rule_and_names_no_flaw(self):
+        """En régime « aucun », la consigne commune n'apparaît plus : elle racontait
+        toutes les failles, et le régime dit qu'aucune ne doit être retenue."""
+        for declaree in (False, True):
+            with self.subTest(stack_declaree=declaree):
+                consigne = prompts.cve_instruction(declaree, Securite.AUCUN)
+                self.assertEqual(prompts.CVE_AUCUN_INSTRUCTION, consigne)
+                self.assertNotIn(prompts.CVE_INSTRUCTION, consigne)
+                self.assertNotIn(prompts.CVE_VERSIONS_INSTRUCTION, consigne)
+                self.assertNotIn(prompts.CVE_STACK_INSTRUCTION, consigne)
+                self.assertNotIn(prompts.CVE_SANS_VERSIONS_INSTRUCTION, consigne)
+                self.assertNotIn(prompts.CVE_CURIEUX_INSTRUCTION, consigne)
+                # Le prompt utilisateur complet ne contient plus la règle commune.
+                prompt = self._regime(Securite.AUCUN)
+                self.assertIn(prompts.CVE_AUCUN_INSTRUCTION, prompt)
+                self.assertNotIn(prompts.CVE_INSTRUCTION, prompt)
+
+    def test_the_three_former_regimes_are_byte_identical_to_before(self):
+        """Les gabarits existants ne changent pas : chaque régime d'avant produit
+        exactement le même texte qu'avant l'ajout du régime « aucun »."""
+        self.assertEqual(
+            f"{prompts.CVE_INSTRUCTION} {prompts.CVE_VERSIONS_INSTRUCTION}",
+            prompts.cve_instruction(False, Securite.EXPLOITANT),
+        )
+        self.assertEqual(
+            f"{prompts.CVE_INSTRUCTION} {prompts.CVE_STACK_INSTRUCTION}",
+            prompts.cve_instruction(True, Securite.EXPLOITANT),
+        )
+        self.assertEqual(
+            f"{prompts.CVE_INSTRUCTION} {prompts.CVE_SANS_VERSIONS_INSTRUCTION}",
+            prompts.cve_instruction(False, Securite.DECIDEUR),
+        )
+        self.assertEqual(
+            f"{prompts.CVE_INSTRUCTION} {prompts.CVE_STACK_INSTRUCTION}",
+            prompts.cve_instruction(True, Securite.DECIDEUR),
+        )
+        self.assertEqual(
+            prompts.CVE_CURIEUX_INSTRUCTION,
+            prompts.cve_instruction(False, Securite.CURIEUX),
+        )
+        self.assertEqual(
+            f"{prompts.CVE_CURIEUX_INSTRUCTION} {prompts.CVE_CURIEUX_STACK_INSTRUCTION}",
+            prompts.cve_instruction(True, Securite.CURIEUX),
+        )
+
     def test_exploitant_is_byte_identical_to_the_former_rule(self):
         self.assertEqual(
             f"{prompts.CVE_INSTRUCTION} {prompts.CVE_VERSIONS_INSTRUCTION}",
