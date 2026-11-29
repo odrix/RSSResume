@@ -404,6 +404,17 @@ CVE_CURIEUX_STACK_INSTRUCTION = (
     "sans exploitation connue : elle touche ce qui tourne chez elle."
 )
 
+#: Le régime `aucun` remplace la règle commune comme `curieux` la remplaçait : aucune
+#: vulnérabilité n'est retenue, et c'est dit explicitement, parce que la règle commune
+#: racontait toutes les failles et que le modèle ne doit pas deviner que « aucun » veut
+#: dire zéro. Les avis de sécurité de la journée sont exclus en amont (catégories
+#: déterministes retirées du digest), cette consigne couvre ce qui en resterait.
+CVE_AUCUN_INSTRUCTION = (
+    "Ne retiens AUCUN sujet de sécurité : aucune vulnérabilité, aucun avis de sécurité, "
+    "aucune CVE ne doit apparaître dans le texte, ni nommée, ni comptée, ni en incise, "
+    "même si les articles du jour en parlent. Le reste de la journée se raconte normalement."
+)
+
 
 class RegimeCve:
     """La consigne des vulnérabilités pour un régime de sécurité donné.
@@ -435,7 +446,7 @@ class RegimeCve:
     @staticmethod
     def pour(securite: Securite, stack_declaree: bool) -> "RegimeCve":
         """Le régime qui sert `securite`. Un régime sans classe est un oubli : il lève."""
-        for regime in (RegimeExploitant, RegimeDecideur, RegimeCurieux):
+        for regime in (RegimeExploitant, RegimeDecideur, RegimeCurieux, RegimeAucun):
             if regime.securite is securite:
                 return regime(stack_declaree)
         raise ValueError(f"Aucune consigne pour le régime de sécurité « {securite} ».")
@@ -470,6 +481,19 @@ class RegimeCurieux(RegimeCve):
 
     def detail(self) -> str:
         return CVE_CURIEUX_STACK_INSTRUCTION if self.stack_declaree else ""
+
+
+class RegimeAucun(RegimeCve):
+    """Aucune vulnérabilité retenue : la règle commune ne s'applique pas, elle racontait
+    toutes les failles. Aucun détail non plus, la stack n'a rien à graduer."""
+
+    securite = Securite.AUCUN
+
+    def regle(self) -> str:
+        return CVE_AUCUN_INSTRUCTION
+
+    def detail(self) -> str:
+        return ""
 
 
 def cve_instruction(stack_declaree: bool, securite: Securite = SECURITE_PAR_DEFAUT) -> str:

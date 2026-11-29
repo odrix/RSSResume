@@ -148,6 +148,39 @@ describe('page Mon profil', () => {
 		expect(coche[0]).toContain('value="decideur"');
 	});
 
+	it('avertit en régime « aucun » quand seules les catégories 1 et 2 sont cochées', () => {
+		const numerotees: CategoriesProposees = {
+			ouvert: false,
+			categories: [
+				{ libelle: '1 - Alertes et avis CERT-FR ANSSI', description: 'Avis du CERT-FR.', privee: false },
+				{ libelle: '2 - Alertes et avis officiels', description: 'Les autres avis officiels.', privee: false },
+				{ libelle: '6 - Tech generaliste', description: "L'actualité technique.", privee: false }
+			]
+		};
+		const avertissement = 'votre digest serait vide';
+
+		// Régime « aucun » + catégories 1 et 2 seules : l'avertissement s'affiche.
+		const seulAlertes = rendre({
+			categories: numerotees,
+			depart: { ...PROFIL, securite: 'aucun', categories: ['1 - Alertes et avis CERT-FR ANSSI', '2 - Alertes et avis officiels'] }
+		});
+		expect(seulAlertes).toContain(avertissement);
+
+		// Dès qu'une autre catégorie est cochée, plus d'avertissement.
+		const avecAutre = rendre({
+			categories: numerotees,
+			depart: { ...PROFIL, securite: 'aucun', categories: ['1 - Alertes et avis CERT-FR ANSSI', '6 - Tech generaliste'] }
+		});
+		expect(avecAutre).not.toContain(avertissement);
+
+		// Un autre régime avec les mêmes catégories : pas d'avertissement non plus.
+		const autreRegime = rendre({
+			categories: numerotees,
+			depart: { ...PROFIL, securite: 'curieux', categories: ['1 - Alertes et avis CERT-FR ANSSI'] }
+		});
+		expect(autreRegime).not.toContain(avertissement);
+	});
+
 	it('cache les adresses de réception, resoumises telles quelles pour être conservées', () => {
 		const html = rendre({ enAttente: ['nouvelle@example.com'] });
 		// Pas de champ visible : pas de textarea, un seul input caché.

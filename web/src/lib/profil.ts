@@ -12,8 +12,8 @@ import { triNaturel } from './journee.js';
 /** Un composant surveillé : `"Traefik"` ou `{"nom": "Keycloak", "alias": ["RH-SSO"]}`. */
 export type ComposantStack = string | { nom: string; alias?: string[] };
 
-/** Les trois degrés de détail dus aux vulnérabilités. */
-export type Securite = 'exploitant' | 'decideur' | 'curieux';
+/** Les quatre degrés de détail dus aux vulnérabilités. */
+export type Securite = 'exploitant' | 'decideur' | 'curieux' | 'aucun';
 
 /** Un régime de sécurité tel que la page le présente. */
 export interface Regime {
@@ -42,6 +42,11 @@ export const REGIMES: Regime[] = [
 		valeur: 'curieux',
 		libelle: 'Curieux',
 		explication: "vous suivez la sécurité de loin : seulement les failles exploitées ou qui font l'actualité, en une phrase."
+	},
+	{
+		valeur: 'aucun',
+		libelle: 'Aucun',
+		explication: 'aucune vulnérabilité nommée : la journée ne mentionne aucune CVE, les alertes de sécurité officielles comprises.'
 	}
 ];
 
@@ -254,6 +259,28 @@ function couperSlug(slug: string, longueur: number): string {
 export function categoriesACocher(proposees: CategoriesProposees | null): CategorieProposee[] {
 	if (!proposees || proposees.ouvert) return [];
 	return [...proposees.categories].sort((a, b) => triNaturel(a.libelle, b.libelle));
+}
+
+/** Les numéros des catégories d'alertes de sécurité officielles (« 1 - … », « 2 - … »).
+ * Le numéro se lit dans le libellé, c'est la convention du catalogue
+ * (`docs/catalogue-flux-par-metier.md`) : quelles catégories sont routées CERT-FR est un
+ * réglage d'installation (`RSSRESUME_CERTFR_CATEGORIES`) que le site ne voit pas. */
+const NUMEROS_CATEGORIES_ALERTES = new Set(['1', '2']);
+
+/** Vrai quand chaque catégorie cochée est une alerte de sécurité (catégories 1 et 2 seules).
+ *
+ *  En régime « aucun » ces catégories sont exclues de la journée : si ce sont les seules
+ *  cochées, le digest serait vide, et la page « Mon profil » l'avertit. Liste vide, faux :
+ *  c'est le refus « cochez au moins une catégorie » qui parle, pas cet avertissement.
+ */
+export function neSuitQueDesAlertes(cochees: string[]): boolean {
+	return (
+		cochees.length > 0 &&
+		cochees.every((libelle) => {
+			const numero = /^(\d+) - /.exec(libelle)?.[1];
+			return numero !== undefined && NUMEROS_CATEGORIES_ALERTES.has(numero);
+		})
+	);
 }
 
 /** Le profil pré-rempli d'un gabarit : son texte, son régime et ses axes remplacent les

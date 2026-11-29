@@ -7,7 +7,9 @@ import {
 	depuisLignesAxes,
 	erreurSaisieProfil,
 	lireFormulaireProfil,
+	neSuitQueDesAlertes,
 	PROFIL_PAR_DEFAUT,
+	REGIMES,
 	saisieAReafficher,
 	slugAxe,
 	versLignes,
@@ -243,6 +245,40 @@ describe('formulaire de profil', () => {
 			{ nom: 'Nginx', alias: '' }
 		]);
 		expect(depuisLignes(versLignes(stack))).toEqual(['Traefik', { nom: 'Keycloak', alias: ['RH-SSO'] }, 'Nginx']);
+	});
+});
+
+describe('REGIMES', () => {
+	it('propose quatre régimes, dont la valeur « aucun »', () => {
+		expect(REGIMES.map((regime) => regime.valeur)).toEqual([
+			'exploitant',
+			'decideur',
+			'curieux',
+			'aucun'
+		]);
+		const aucun = REGIMES.find((regime) => regime.valeur === 'aucun')!;
+		expect(aucun.libelle).toBe('Aucun');
+		expect(aucun.explication).toContain('aucune CVE');
+	});
+});
+
+describe('neSuitQueDesAlertes', () => {
+	const alertes = ['1 - Alertes et avis CERT-FR ANSSI', '2 - Alertes et avis officiels'];
+
+	it('vrai quand seules les catégories 1 et/ou 2 sont cochées', () => {
+		expect(neSuitQueDesAlertes([alertes[0]])).toBe(true);
+		expect(neSuitQueDesAlertes([alertes[1]])).toBe(true);
+		expect(neSuitQueDesAlertes(alertes)).toBe(true);
+	});
+
+	it('faux dès qu’une autre catégorie est cochée, ou sans numéro de catégorie', () => {
+		expect(neSuitQueDesAlertes([alertes[0], '6 - Tech generaliste'])).toBe(false);
+		expect(neSuitQueDesAlertes(['Tech generaliste'])).toBe(false);
+		expect(neSuitQueDesAlertes(['11 - Qualité logicielle et tests'])).toBe(false);
+	});
+
+	it('faux quand aucune catégorie n’est cochée : c’est le refus « aucune catégorie » qui parle', () => {
+		expect(neSuitQueDesAlertes([])).toBe(false);
 	});
 });
 
