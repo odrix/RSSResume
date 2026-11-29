@@ -261,6 +261,28 @@ export function categoriesACocher(proposees: CategoriesProposees | null): Catego
 	return [...proposees.categories].sort((a, b) => triNaturel(a.libelle, b.libelle));
 }
 
+/** Les numéros des catégories d'alertes de sécurité officielles (« 1 - … », « 2 - … »).
+ * Le numéro se lit dans le libellé, c'est la convention du catalogue
+ * (`docs/catalogue-flux-par-metier.md`) : quelles catégories sont routées CERT-FR est un
+ * réglage d'installation (`RSSRESUME_CERTFR_CATEGORIES`) que le site ne voit pas. */
+const NUMEROS_CATEGORIES_ALERTES = new Set(['1', '2']);
+
+/** Vrai quand chaque catégorie cochée est une alerte de sécurité (catégories 1 et 2 seules).
+ *
+ *  En régime « aucun » ces catégories sont exclues de la journée : si ce sont les seules
+ *  cochées, le digest serait vide, et la page « Mon profil » l'avertit. Liste vide, faux :
+ *  c'est le refus « cochez au moins une catégorie » qui parle, pas cet avertissement.
+ */
+export function neSuitQueDesAlertes(cochees: string[]): boolean {
+	return (
+		cochees.length > 0 &&
+		cochees.every((libelle) => {
+			const numero = /^(\d+) - /.exec(libelle)?.[1];
+			return numero !== undefined && NUMEROS_CATEGORIES_ALERTES.has(numero);
+		})
+	);
+}
+
 /** Le profil pré-rempli d'un gabarit : son texte, son régime et ses axes remplacent les
  * siens. La stack, les adresses et le prénom restent : un gabarit ne sait rien de ce que la
  * personne exploite, ni de qui elle est.

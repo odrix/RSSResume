@@ -317,7 +317,7 @@ où rien ne concerne l'auditeur.
 **Le régime se règle dans le profil.** Le détail complet sans stack échoyait justement à qui
 n'exploite rien : un PO ou un designer entendait réciter des plages de versions pour des
 machines qu'il n'administre pas. La clé `securite` du document dit qui écoute, et le régime
-choisit la consigne (`RegimeCve` et ses trois sous-classes dans
+choisit la consigne (`RegimeCve` et ses quatre sous-classes dans
 [prompts.py](rssresume/llm/prompts.py)) :
 
 | `securite` | Sans stack déclarée | Avec stack déclarée |
@@ -325,6 +325,15 @@ choisit la consigne (`RegimeCve` et ses trois sous-classes dans
 | `exploitant` (défaut) | tout le détail, pour toutes, le régime d'origine | gradué sur le champ `stack`, comme ci-dessus |
 | `decideur` | **une** phrase par CVE : identifiant, produit, ce que la faille permet, exploitée ou non ; aucune version, aucune plage, et rien à faire à annoncer, ni correctif, ni version corrigée | gradué sur le champ `stack` : le détail complet sur un composant exploité, une phrase sans version ailleurs |
 | `curieux` | seulement les failles déjà exploitées ou d'une ampleur qui fait l'actualité, une phrase chacune, sans version ; les autres au plus comptées dans une incise | pareil, et une faille dont l'article porte le champ `stack` se dit toujours, en une phrase, même sans exploitation connue |
+| `aucun` | aucune faille nommée, aucun avis de sécurité dans le résumé | idem, quelle que soit la stack |
+
+En régime `aucun`, la journée ne contient en outre **aucune catégorie routée CERT-FR**
+(`RSSRESUME_CERTFR_CATEGORIES`) : `DigestService._select_categories` les exclut avant même
+le scoring, pas seulement du résumé. Conséquence pratique : un profil « aucun » dont les
+seules catégories suivies sont les alertes de sécurité (catégories 1 et 2) produirait une
+journée vide — le formulaire « Mon profil » du site affiche alors un avertissement, qui
+disparaît dès qu'une autre catégorie est cochée (`neSuitQueDesAlertes` dans
+`web/src/lib/profil.ts`).
 
 Le choix est fait **par le code**, comme `stack_declaree` : le modèle reçoit une consigne déjà
 tranchée, jamais le soin de deviner ce qu'un profil en prose sous-entend. `exploitant` reproduit
@@ -1007,7 +1016,7 @@ Un seul fichier porte tout ce qui est personnel, et [profil.py](rssresume/profil
 | `stack` | quels avis CERT-FR font lever la tête | `CertfrService`, sans le moindre appel IA |
 | `email` | où le digest arrive | `AppConfig.smtp_to`, pour les deux transports |
 | `prenom` | par quel nom l'audio de journée ouvre | `MontageService`, en mode `global` seulement |
-| `securite` | le détail dû aux vulnérabilités : `exploitant`, `decideur` ou `curieux` | `SummaryGenerator` et `MontageService`, dans la consigne des CVE |
+| `securite` | le détail dû aux vulnérabilités : `exploitant`, `decideur`, `curieux` ou `aucun` (aucune CVE, catégories CERT-FR exclues de la journée) | `SummaryGenerator` et `MontageService` (consigne des CVE), `DigestService._select_categories` (exclusion) |
 | `categories` | les catégories publiques suivies, ou privées dont la personne est propriétaire | filtre avant le scoring dans `AppConfig.categories_servies` |
 | `flux_exclus` | les flux qui ne se résument pas, par leur titre FreshRSS exact, casse et accents ignorés | `DigestService._hors_flux_exclus`, avant le scoring et `--limit` ; marqués lus quand même |
 
