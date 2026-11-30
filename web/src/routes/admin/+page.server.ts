@@ -48,7 +48,8 @@ interface LigneAdmin {
 	couts30j: CoutsProfil['couts_30j'] | null;
 	/** Faux pour un compte dont l'adresse attend sa confirmation (purgé après sept jours). */
 	confirme: boolean;
-	/** Vrai quand l'administrateur a supprimé le compte : la ligne reste, désactivée. */
+	/** Vrai quand le profil est désactivé (flag dans le document du profil, côté API) :
+	 * plus de connexion, plus de digest ni d'envoi. */
 	desactive: boolean;
 }
 
@@ -114,17 +115,25 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		ligne.admin = compte.admin;
 		ligne.inscritLe = compte.creeLe;
 		ligne.derniereConnexionLe = compte.derniereConnexionLe;
-		ligne.consultations7j = ctx.comptes.consultationsSeptJours(compte.id);
-		ligne.ecoutes7j = ctx.comptes.ecoutesSeptJours(compte.id);
 		ligne.confirme = compte.confirme;
-		ligne.desactive = compte.desactive;
 		lignes.set(compte.username, ligne);
 	}
 
-	// Les retours sont gardés au nom du profil, pas du compte : un destinataire de la lettre
-	// vote sans compte, et la ligne d'un profil sans compte les montre quand même.
+	// L'usage (consultations, écoutes, retours) vit dans `profils.sqlite`, agrégé par l'API.
+	// Les retours sont au nom du profil, pas du compte : un destinataire de la lettre vote
+	// sans compte, et la ligne d'un profil sans compte les montre quand même.
+	let usage: { username: string; consultations: number; ecoutes: number; retours: number }[] = [];
+	try {
+		usage = await ctx.api.lireUsage(7);
+	} catch (cause) {
+		if (!(cause instanceof ErreurApi)) throw cause;
+	}
+	const usageParNom = new Map(usage.map((u) => [u.username, u]));
 	for (const ligne of lignes.values()) {
-		ligne.retours7j = ctx.comptes.retoursSeptJours(ligne.username);
+		const u = usageParNom.get(ligne.username);
+		ligne.consultations7j = u?.consultations ?? 0;
+		ligne.ecoutes7j = u?.ecoutes ?? 0;
+		ligne.retours7j = u?.retours ?? 0;
 	}
 
 	// Après `exigerAdmin`, et jamais avant : la liste ne part de l'API que pour qui a le droit
@@ -162,6 +171,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			})
 		]);
 		if (detail) {
+			ligne.desactive = detail.desactive ?? false;
 			ligne.securite = detail.securite;
 			ligne.categoriesLibelles = detail.categories ?? null;
 			// Le dernier gabarit appliqué est porté par le profil lui-même : plus besoin de
@@ -237,7 +247,10 @@ export const actions: Actions = {
 		if (compte.username === admin.username) {
 			return fail(403, { message: 'Vous ne pouvez pas désactiver votre propre compte.' });
 		}
-		ctx.comptes.desactiver(compte.id);
+		// Le flag part dans le profil (la tournée ne servira plus le digest) ; les sessions
+		// et jetons partent ici, en local : la déconnexion est immédiate.
+		await ctx.api.definirDesactive(username, true);
+		ctx.comptes.revoquerAcces(compte.id);
 		return { desactive: username };
 	},
 
@@ -248,8 +261,14 @@ export const actions: Actions = {
 		const username = String((await request.formData()).get('username') ?? '');
 		const compte = ctx.comptes.parUsername(username);
 		if (!compte) return fail(404, { message: `Aucun compte pour ${username}.` });
-		if (!compte.desactive) return fail(409, { message: `${username} n'est pas désactivé.` });
-		ctx.comptes.reactiver(compte.id);
+		let desactive = false;
+		try {
+			desactive = await ctx.api.estDesactive(username);
+		} catch (cause) {
+			if (!(cause instanceof ErreurApi)) throw cause;
+		}
+		if (!desactive) return fail(409, { message: `${username} n'est pas désactivé.` });
+		await ctx.api.definirDesactive(username, false);
 		return { reactive: username };
 	},
 

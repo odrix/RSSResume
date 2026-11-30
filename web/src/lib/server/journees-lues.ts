@@ -9,7 +9,7 @@
  * passage quotidien.
  */
 
-import type { DatabaseSync } from 'node:sqlite';
+import type { ClientApiResume } from './api-resume.js';
 import type { Utilisateur } from './comptes.js';
 import { MOTIF_DATE } from './consultation.js';
 import { MOTIF_USERNAME } from './validation.js';
@@ -18,10 +18,7 @@ import { MOTIF_USERNAME } from './validation.js';
 export type OrigineLecture = 'pages' | 'audio';
 
 export class JourneesLues {
-	constructor(
-		private readonly base: DatabaseSync,
-		private readonly maintenant: () => number = Date.now
-	) {}
+	constructor(private readonly api: ClientApiResume) {}
 
 	/** `false` sans rien écrire si la journée n'est pas celle de la personne connectée.
 	 *
@@ -29,20 +26,22 @@ export class JourneesLues {
 	 * première manière de l'avoir lue est celle qui reste. */
 	marquer(utilisateur: Utilisateur, username: string, date: string, origine: OrigineLecture): boolean {
 		if (!this.peutMarquer(utilisateur, username, date)) return false;
-		this.base
-			.prepare('INSERT OR IGNORE INTO journees_lues (compte_id, date, origine, lue_le) VALUES (?, ?, ?, ?)')
-			.run(utilisateur.id, date, origine, new Date(this.maintenant()).toISOString());
+		// L'usage vit dans la base de l'API : best-effort, une API en panne ne bloque pas la lecture.
+		this.api
+			.noterJourneeLue(username, date, origine)
+			.catch((erreur: unknown) => console.error(`Journée ${date} de ${username} non marquée côté API :`, erreur));
 		return true;
 	}
 
 	/** Vide pour qui regarde la liste d'un autre : ses propres lectures n'y auraient pas de sens,
 	 * et celles de l'autre ne le regardent pas. */
-	lues(utilisateur: Utilisateur, username: string): Set<string> {
+	async lues(utilisateur: Utilisateur, username: string): Promise<Set<string>> {
 		if (!this.estSienne(utilisateur, username)) return new Set();
-		const lignes = this.base
-			.prepare('SELECT date FROM journees_lues WHERE compte_id = ?')
-			.all(utilisateur.id) as { date: string }[];
-		return new Set(lignes.map((ligne) => ligne.date));
+		try {
+			return new Set(await this.api.lireJourneesLues(username));
+		} catch {
+			return new Set();
+		}
 	}
 
 	/** Le contrôle de `marquer`, sans écrire : la route d'écoute le passe avant d'interroger

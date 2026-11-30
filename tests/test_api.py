@@ -143,7 +143,7 @@ class ProfilsTests(ServeurTestCase):
         statut, cree = self.json("POST", "/api/v1/profils", self.BEA)
         self.assertEqual(201, statut)
         self.assertEqual(
-            {"id", "username", "profil", "stack", "email", "prenom", "securite", "gabarit", "modifie_le"},
+            {"id", "username", "profil", "stack", "email", "prenom", "securite", "gabarit", "desactive", "modifie_le"},
             set(cree),
         )
         self.assertEqual(("bea", "Veille", ["Traefik"], ["b@example.com"], "Bea"),
@@ -188,6 +188,50 @@ class ProfilsTests(ServeurTestCase):
         self.json("POST", "/api/v1/profils", self.BEA)
         self.assertEqual(204, self.appel("DELETE", "/api/v1/profils/bea")[0])
         self.assertFalse(self.sortie.exists())
+
+    def test_desactive_is_a_profile_key_served_and_fusable(self):
+        """`desactive` est une clé du document : servie en lecture, posée par un PUT partiel."""
+        self.json("POST", "/api/v1/profils", self.BEA)
+        statut, lu = self.json("GET", "/api/v1/profils/bea")
+        self.assertEqual(200, statut)
+        self.assertIs(lu["desactive"], False)
+
+        statut, modifie = self.json("PUT", "/api/v1/profils/bea", {"desactive": True})
+        self.assertEqual(200, statut)
+        self.assertIs(modifie["desactive"], True)
+        # Un PUT partiel suivant garde la clé.
+        _, relu = self.json("PUT", "/api/v1/profils/bea", {"profil": "Nouveau texte"})
+        self.assertIs(relu["desactive"], True)
+
+        statut, erreur = self.json("PUT", "/api/v1/profils/bea", {"desactive": "oui"})
+        self.assertEqual(422, statut)
+        self.assertEqual("desactive", erreur["champ"])
+
+    def test_usage_routes_record_and_aggregate(self):
+        """Les routes d'usage enregistrent pour le site et agrègent pour l'administration."""
+        self.json("POST", "/api/v1/profils", self.BEA)
+        self.json("POST", "/api/v1/profils", {"username": "cle", "profil": "C"})
+        aujourdhui = datetime.date.today().isoformat()
+
+        self.assertEqual(200, self.appel("POST", "/api/v1/profils/bea/consultations", {"jour": aujourdhui})[0])
+        self.assertEqual(200, self.appel("POST", "/api/v1/profils/bea/consultations", {"jour": aujourdhui})[0])
+        self.assertEqual(200, self.appel("POST", "/api/v1/profils/bea/ecoutes", {"jour": aujourdhui, "journee": aujourdhui})[0])
+        self.assertEqual(200, self.appel("POST", "/api/v1/profils/bea/journees_lues", {"date": aujourdhui, "origine": "pages"})[0])
+        self.assertEqual(200, self.json("GET", "/api/v1/profils/bea/journees_lues")[0])
+        self.assertEqual({"dates": [aujourdhui]}, self.json("GET", "/api/v1/profils/bea/journees_lues")[1])
+
+        statut, usage = self.json("GET", "/api/v1/usage?jours=7")
+        self.assertEqual(200, statut)
+        par_nom = {u["username"]: u for u in usage}
+        self.assertEqual(1, par_nom["bea"]["consultations"])
+        self.assertEqual(1, par_nom["bea"]["ecoutes"])
+        self.assertEqual(0, par_nom["cle"]["consultations"])
+
+        # Corps mal formés, profil inconnu.
+        self.assertEqual(422, self.appel("POST", "/api/v1/profils/bea/consultations", {"jour": "lundi"})[0])
+        self.assertEqual(422, self.appel("POST", "/api/v1/profils/bea/journees_lues", {"date": aujourdhui, "origine": "cv"})[0])
+        self.assertEqual(404, self.appel("POST", "/api/v1/profils/inconnu/consultations", {"jour": aujourdhui})[0])
+        self.assertEqual(422, self.appel("GET", "/api/v1/usage?jours=beaucoup")[0])
 
     def test_the_list_is_sorted_by_username(self):
         for nom in ("zoe", "adrien", "bea"):

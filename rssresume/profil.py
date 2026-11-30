@@ -111,6 +111,12 @@ CLE_FLUX_EXCLUS = "flux_exclus"
 #: sert pour dire de quel gabarit vient un profil. Absent quand aucun gabarit n'a été
 #: choisi (« Autre » à l'inscription, ou profil écrit à la main).
 CLE_GABARIT = "gabarit"
+#: La désactivation du profil, posée par l'administration du site : la tournée ne sert
+#: plus ce profil (ni digest ni envoi), et le site refuse la connexion. Ce n'est pas un
+#: réglage de veille, mais c'est le document du profil qui le porte : c'est la seule base
+#: que l'API et le worker partagent. Le formulaire du site ne l'envoie jamais.
+CLE_DESACTIVE = "desactive"
+
 
 
 class ChampInvalide(ValueError):
@@ -421,6 +427,8 @@ def profil_depuis_dict(
         except ValueError as exc:
             raise ChampInvalide(CLE_CATEGORIES, str(exc)) from exc
     _gabarit(document.get(CLE_GABARIT), origine)
+    _desactive(document.get(CLE_DESACTIVE), origine)
+
     return Profil(
         texte.strip(),
         stack,
@@ -493,6 +501,18 @@ def _gabarit(valeur: object, origine: str) -> None:
             CLE_GABARIT,
             f"{origine} : « {CLE_GABARIT} » est un objet à deux textes non vides, "
             "« metier » et « libelle », ou absent.",
+        )
+
+
+def _desactive(valeur: object, origine: str) -> None:
+    """Valide la clé « desactive » : un booléen, ou absent. Le `Profil` ne la porte pas,
+    c'est l'annuaire qui la lit du document pour exclure le profil de la tournée."""
+    if valeur is None:
+        return
+    if not isinstance(valeur, bool):
+        raise ChampInvalide(
+            CLE_DESACTIVE,
+            f"{origine} : « {CLE_DESACTIVE} » est un booléen, pas {type(valeur).__name__}.",
         )
 
 

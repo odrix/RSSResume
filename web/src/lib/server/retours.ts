@@ -78,9 +78,7 @@ export class Retours {
 	async voterParLien(jeton: string, saisie: SaisieRetour): Promise<LectureRetour> {
 		if (!jetonPlausible(jeton)) throw new ErreurRetour(LIEN_RETOUR_INVALIDE);
 		try {
-			const lecture = await this.api.voterParLien(jeton, saisie.avis, saisie.commentaire);
-			this.comptes.noterRetour(lecture.username, lecture.jour, saisie.avis);
-			return lecture;
+			return await this.api.voterParLien(jeton, saisie.avis, saisie.commentaire);
 		} catch (erreur) {
 			if (erreur instanceof ErreurApi && erreur.introuvable) throw new ErreurRetour(LIEN_RETOUR_INVALIDE);
 			if (erreur instanceof ErreurApi) throw new ErreurRetour(erreur.message);
@@ -107,9 +105,7 @@ export class Retours {
 	async voter(utilisateur: Utilisateur, username: string, date: string, saisie: SaisieRetour): Promise<Retour | null> {
 		if (!this.#peutVoter(utilisateur, username, date)) return null;
 		try {
-			const retour = await this.api.voter(username, date, saisie.avis, saisie.commentaire);
-			this.comptes.noterRetour(username, date, saisie.avis);
-			return retour;
+			return await this.api.voter(username, date, saisie.avis, saisie.commentaire);
 		} catch (erreur) {
 			if (erreur instanceof ErreurApi) throw new ErreurRetour(erreur.message);
 			throw erreur;

@@ -158,7 +158,15 @@ const MIGRATIONS = [
 	// La désactivation par l'administrateur : la ligne du compte reste (l'unicité email/username
 	// bloque la réinscription), mais plus aucune connexion n'est possible et l'historique est
 	// vidé par `Comptes.desactiver`.
-	`ALTER TABLE comptes ADD COLUMN desactive_le TEXT;`
+	`ALTER TABLE comptes ADD COLUMN desactive_le TEXT;`,
+
+	// Le marqueur des migrations de données tournées à l'exécution (pas du schéma) : l'usage
+	// (consultations, écoutes, journées lues, retours) et le flag desactive_le passent dans
+	// `profils.sqlite`, via l'API, au démarrage tant que ce n'est pas fait.
+	`CREATE TABLE IF NOT EXISTS meta (
+		cle TEXT PRIMARY KEY,
+		valeur TEXT NOT NULL
+	);`
 ];
 
 /** `:memory:` pour les tests ; un chemin de fichier sinon, dont le dossier est créé. */

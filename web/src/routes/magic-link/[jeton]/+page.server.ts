@@ -21,7 +21,7 @@ export const actions: Actions = {
 	default: async ({ params, cookies, url }) => {
 		const ctx = contexte();
 		
-		const utilisateur = ctx.magicLink.valider(params.jeton);
+		const utilisateur = await ctx.magicLink.valider(params.jeton);
 		if (!utilisateur) {
 			return fail(400, { message: LIEN_INVALIDE });
 		}

@@ -51,6 +51,17 @@ export const actions: Actions = {
 				message: "Votre adresse n'est pas encore confirmée. Ouvrez le lien reçu par email."
 			});
 		}
+		// Le flag `desactive` vit dans le profil, côté API (la tournée le lit aussi). Fail
+		// closed : sans l'API, pas de connexion — et même message que les autres refus.
+		let desactive = false;
+		try {
+			desactive = await ctx.api.estDesactive(utilisateur.username);
+		} catch {
+			desactive = true;
+		}
+		if (desactive) {
+			return fail(400, { email, message: 'Adresse ou mot de passe incorrect.' });
+		}
 		const { jeton, expireLe } = ctx.sessions.ouvrir(utilisateur.id);
 		poserCookieSession(cookies, jeton, expireLe);
 		redirect(

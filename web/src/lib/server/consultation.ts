@@ -57,13 +57,14 @@ export class ConsultationResumes {
 		}
 	}
 
-	/** Compte une journée consultée une fois par compte et par jour calendaire. */
+	/** Compte une journée consultée une fois par profil et par jour calendaire. L'usage vit
+	 * dans la base de l'API (`profils.sqlite`) : enregistré là-bas, en best-effort — une
+	 * API en panne ne fait pas échouer la page. */
 	noter(utilisateur: Utilisateur, date: string): void {
-		if (!this.base) return;
 		const jour = new Date(this.maintenant()).toISOString().slice(0, 10);
-		this.base
-			.prepare('INSERT OR IGNORE INTO consultations (compte_id, jour) VALUES (?, ?)')
-			.run(utilisateur.id, jour);
+		this.api
+			.noterConsultation(utilisateur.username, jour)
+			.catch((erreur: unknown) => console.error(`Consultation de ${utilisateur.username} non enregistrée :`, erreur));
 	}
 }
 

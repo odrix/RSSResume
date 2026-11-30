@@ -17,16 +17,13 @@ describe('Identifiants : mot de passe', () => {
 		expect(await comptes.authentifier('moi@example.com', NOUVEAU)).toBeNull();
 	});
 
-	it("refuse de vérifier le mot de passe d'un compte désactivé : plus rien ne s'y ouvre", async () => {
-		const { identifiants, comptes, creerConfirme } = monter();
+	it('la désactivation se vérifie à la connexion via le profil (pas ici)', async () => {
+		// `authentifier` ne connaît que le hash : le flag desactive vit dans le profil,
+		// côté API, et la route /connexion le vérifie après le mot de passe.
+		const { comptes, creerConfirme } = monter();
 		const moi = await creerConfirme('moi@example.com', 'moi');
-		comptes.desactiver(moi.id);
-
-		await expect(identifiants.changerMotDePasse(moi, ACTUEL, NOUVEAU, undefined)).rejects.toMatchObject({
-			champ: 'motDePasseActuel',
-			message: MOT_DE_PASSE_ACTUEL_INCORRECT
-		});
-		expect(await comptes.authentifier('moi@example.com', ACTUEL)).toBeNull();
+		comptes.revoquerAcces(moi.id);
+		expect(await comptes.authentifier('moi@example.com', ACTUEL)).not.toBeNull();
 	});
 
 	it('refuse un nouveau mot de passe trop court', async () => {

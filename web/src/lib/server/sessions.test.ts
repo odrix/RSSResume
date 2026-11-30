@@ -28,17 +28,14 @@ describe('Sessions', () => {
 		expect(sessions.valider(jeton)).toBeNull();
 	});
 
-	it("refuse la session d'un compte désactivé, même encore en base", async () => {
+	it("la désactivation révoque les sessions en cours", async () => {
 		const { comptes, creerConfirme, sessions } = monter();
 		const moi = await creerConfirme('moi@example.com', 'moi');
 		const { jeton } = sessions.ouvrir(moi.id);
 		expect(sessions.valider(jeton)).not.toBeNull();
-		// La désactivation supprime les sessions ; le garde-fou reste si une session a été
-		// recréée entre-temps.
-		comptes.desactiver(moi.id);
-		const { jeton: jeton2 } = sessions.ouvrir(moi.id);
-		expect(sessions.valider(jeton2)).toBeNull();
-		expect(comptes.parId(moi.id)?.desactive).toBe(true);
+		// Le flag desactive vit dans le profil (côté API) ; ici, seules les sessions partent.
+		comptes.revoquerAcces(moi.id);
+		expect(sessions.valider(jeton)).toBeNull();
 	});
 
 	it('ne stocke pas le jeton en clair', async () => {

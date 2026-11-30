@@ -1,10 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ouvrirBase } from './base.js';
+
 import type { Utilisateur } from './comptes.js';
+
 import { EMAIL_ADMIN, monter } from './outils-test.js';
 
 const JOUR = '2026-11-22';
 const VEILLE = '2026-11-21';
+
+/** L'enregistrement passe par l'API en arrière-plan : on attend qu'il soit parti. */
+async function synchroniser() {
+	await new Promise((resolve) => setImmediate(resolve));
+	await new Promise((resolve) => setImmediate(resolve));
+}
 
 describe('JourneesLues', () => {
 	let env: ReturnType<typeof monter>;
@@ -12,8 +19,8 @@ describe('JourneesLues', () => {
 	let autre: Utilisateur;
 	let admin: Utilisateur;
 
-	function lignes() {
-		return env.base.prepare('SELECT compte_id, date, origine, lue_le FROM journees_lues ORDER BY date').all();
+	function luesEnregistrees(username: string): string[] {
+		return env.fausseApi.usage.get(username)?.lues ?? [];
 	}
 
 	beforeEach(async () => {
@@ -21,56 +28,54 @@ describe('JourneesLues', () => {
 		moi = await env.creerConfirme('moi@example.com', 'moi');
 		autre = await env.creerConfirme('autre@example.com', 'autre');
 		admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		await env.api.creerProfil('moi', { profil: 'Veille', stack: [], email: [], prenom: '', securite: 'exploitant' });
+		await env.api.creerProfil('autre', { profil: 'Veille', stack: [], email: [], prenom: '', securite: 'exploitant' });
 	});
 
-	it('la base migrée a sa table', () => {
-		const base = ouvrirBase(':memory:');
-		expect(
-			base.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'journees_lues'").get()
-		).toEqual({ name: 'journees_lues' });
-	});
-
-	it('rend lue la journée marquée, et elle seule', () => {
+	it('rend lue la journée marquée, et elle seule', async () => {
 		expect(env.journeesLues.marquer(moi, 'moi', JOUR, 'pages')).toBe(true);
+		await synchroniser();
 
-		expect(env.journeesLues.lues(moi, 'moi')).toEqual(new Set([JOUR]));
-		expect(lignes()).toEqual([{ compte_id: moi.id, date: JOUR, origine: 'pages', lue_le: '2026-11-26T08:00:00.000Z' }]);
+		expect(await env.journeesLues.lues(moi, 'moi')).toEqual(new Set([JOUR]));
+		expect(luesEnregistrees('moi')).toEqual([`${JOUR}|pages`]);
 	});
 
-	it("lire puis écouter ne compte qu'une fois, et la première origine reste", () => {
+	it("lire puis écouter ne compte qu'une fois, et la première origine reste", async () => {
 		env.journeesLues.marquer(moi, 'moi', JOUR, 'pages');
 		expect(env.journeesLues.marquer(moi, 'moi', JOUR, 'audio')).toBe(true);
+		await synchroniser();
 
-		expect(lignes()).toEqual([expect.objectContaining({ date: JOUR, origine: 'pages' })]);
+		expect(luesEnregistrees('moi')).toEqual([`${JOUR}|pages`]);
 	});
 
-	it("n'écrit rien sur la journée d'un autre, administrateur compris", () => {
+	it("n'écrit rien sur la journée d'un autre, administrateur compris", async () => {
 		expect(env.journeesLues.marquer(moi, 'autre', JOUR, 'pages')).toBe(false);
 		expect(env.journeesLues.marquer(admin, 'moi', JOUR, 'audio')).toBe(false);
+		await synchroniser();
 
-		expect(lignes()).toEqual([]);
+		expect(luesEnregistrees('moi')).toEqual([]);
+		expect(luesEnregistrees('autre')).toEqual([]);
 	});
 
 	it('dit sans écrire si la journée peut être marquée', () => {
 		expect(env.journeesLues.peutMarquer(moi, 'moi', JOUR)).toBe(true);
 		expect(env.journeesLues.peutMarquer(admin, 'moi', JOUR)).toBe(false);
 		expect(env.journeesLues.peutMarquer(moi, 'moi', '../x')).toBe(false);
-		expect(lignes()).toEqual([]);
 	});
 
 	it('refuse un username ou une date mal formés', () => {
 		expect(env.journeesLues.marquer(moi, 'moi', '../x', 'pages')).toBe(false);
 		expect(env.journeesLues.marquer(moi, 'moi', '20261122', 'pages')).toBe(false);
-		expect(lignes()).toEqual([]);
 	});
 
-	it("ne montre à personne les lectures d'un autre", () => {
+	it("ne montre à personne les lectures d'un autre", async () => {
 		env.journeesLues.marquer(moi, 'moi', JOUR, 'pages');
 		env.journeesLues.marquer(autre, 'autre', VEILLE, 'audio');
+		await synchroniser();
 
-		expect(env.journeesLues.lues(autre, 'autre')).toEqual(new Set([VEILLE]));
-		expect(env.journeesLues.lues(moi, 'moi')).toEqual(new Set([JOUR]));
-		expect(env.journeesLues.lues(admin, 'moi')).toEqual(new Set());
-		expect(env.journeesLues.lues(autre, 'moi')).toEqual(new Set());
+		expect(await env.journeesLues.lues(autre, 'autre')).toEqual(new Set([VEILLE]));
+		expect(await env.journeesLues.lues(moi, 'moi')).toEqual(new Set([JOUR]));
+		expect(await env.journeesLues.lues(admin, 'moi')).toEqual(new Set());
+		expect(await env.journeesLues.lues(autre, 'moi')).toEqual(new Set());
 	});
 });

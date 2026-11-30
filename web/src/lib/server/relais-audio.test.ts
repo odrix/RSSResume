@@ -129,20 +129,28 @@ describe('RelaisAudio, le compteur d’écoutes', () => {
 		env.relaisAudio.servir(moi, { username: 'moi', date, nom }, requete(range));
 
 	it('compte une écoute après une livraison réussie, une fois par jour et par journée', async () => {
+		const flush = async () => {
+			await new Promise((r) => setImmediate(r));
+			await new Promise((r) => setImmediate(r));
+		};
+		const ecoutes = () => (env.fausseApi.usage.get('moi')?.ecoutes ?? []).length;
+
 		expect(await servir(DATE, NOM)).toBeInstanceOf(Response);
-		expect(env.comptes.ecoutesSeptJours(moi.id)).toBe(1);
+		await flush();
+		expect(ecoutes()).toBe(1);
 
 		// Le même audio re-servi le même jour, en entier ou par plage : toujours une seule écoute.
 		await servir(DATE, NOM);
 		await servir(DATE, NOM, 'bytes=0-99');
 		// Un autre fichier audio de la même journée ne compte pas non plus.
 		await servir(DATE, 'autre.mp3');
-		expect(env.comptes.ecoutesSeptJours(moi.id)).toBe(1);
+		await flush();
+		expect(ecoutes()).toBe(1);
 
-		// Une autre journée audio le même jour d'écoute : une de plus. Le cas d'une même
-		// journée servie deux jours différents est couvert dans comptes.test.ts (horloge fixée).
+		// Une autre journée audio le même jour d'écoute : une de plus.
 		await servir(AILLEURS, NOM);
-		expect(env.comptes.ecoutesSeptJours(moi.id)).toBe(2);
+		await flush();
+		expect(ecoutes()).toBe(2);
 	});
 
 	it('ne compte ni un 404, ni un 416, ni un refus avant appel à l’API', async () => {
@@ -150,24 +158,26 @@ describe('RelaisAudio, le compteur d’écoutes', () => {
 		await servir(DATE, NOM, `bytes=${OCTETS.length + 10}-`);
 		await env.relaisAudio.servir(null, { username: 'moi', date: DATE, nom: NOM }, requete());
 		await env.relaisAudio.servir(moi, { username: 'moi', date: '2026-13-99', nom: NOM }, requete());
-		expect(env.comptes.ecoutesSeptJours(moi.id)).toBe(0);
+		await new Promise((r) => setImmediate(r));
+		expect(env.fausseApi.usage.get('moi')?.ecoutes ?? []).toEqual([]);
 	});
 
 	it('porte l’écoute sur le profil dont l’audio est servi, même quand un admin écoute', async () => {
 		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
 		const reponse = await env.relaisAudio.servir(admin, { username: 'moi', date: DATE, nom: NOM }, requete());
 		expect(reponse.status).toBe(200);
-		expect(env.comptes.ecoutesSeptJours(moi.id)).toBe(1);
-		expect(env.comptes.ecoutesSeptJours(admin.id)).toBe(0);
+		await new Promise((r) => setImmediate(r));
+		expect((env.fausseApi.usage.get('moi')?.ecoutes ?? []).length).toBe(1);
+		expect(env.fausseApi.usage.get('chef')?.ecoutes ?? []).toEqual([]);
 	});
 
-	it('ne compte pas une écoute dont le profil n’a pas de compte sur le site', async () => {
+	it('porte l’écoute sur le profil même sans compte sur le site', async () => {
 		await env.api.creerProfil('sanscompte', { profil: 'Veille', stack: [], email: [], prenom: '', securite: 'exploitant' });
 		env.fausseApi.ajouterAudio('sanscompte', DATE, NOM, OCTETS);
 		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
 		const reponse = await env.relaisAudio.servir(admin, { username: 'sanscompte', date: DATE, nom: NOM }, requete());
 		expect(reponse.status).toBe(200);
-		const lignes = env.base.prepare('SELECT COUNT(*) AS nombre FROM ecoutes').get() as { nombre: number };
-		expect(lignes.nombre).toBe(0);
+		await new Promise((r) => setImmediate(r));
+		expect((env.fausseApi.usage.get('sanscompte')?.ecoutes ?? []).length).toBe(1);
 	});
 });

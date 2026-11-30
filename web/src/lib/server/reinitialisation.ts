@@ -8,11 +8,13 @@
  * une heure au lieu de vingt-quatre.
  */
 
+import type { ClientApiResume } from './api-resume.js';
 import type { Comptes, Utilisateur } from './comptes.js';
 import type { Courrier } from './courrier.js';
 import {
 	DUREE_REINITIALISATION_MS,
 	ErreurConfirmation,
+	LIEN_INVALIDE,
 	lienReinitialisation,
 	type JetonsEmail
 } from './jetons-email.js';
@@ -30,8 +32,18 @@ export class Reinitialisation {
 		private readonly comptes: Comptes,
 		private readonly jetons: JetonsEmail,
 		private readonly sessions: Sessions,
-		private readonly courrier: Courrier
+		private readonly courrier: Courrier,
+		private readonly api: ClientApiResume
 	) {}
+
+	/** Vrai si le profil est désactivé côté API. L'API en panne vaut désactivé : fail closed. */
+	async #estDesactive(username: string): Promise<boolean> {
+		try {
+			return await this.api.estDesactive(username);
+		} catch {
+			return true;
+		}
+	}
 
 	/** Envoie un lien si l'adresse a un compte confirmé ; ne rend rien dans tous les cas.
 	 *
@@ -42,8 +54,9 @@ export class Reinitialisation {
 	 * arrêterait Node. */
 	demander(email: string, origine: string): void {
 		const utilisateur = this.comptes.parEmail(normaliserEmail(email));
-		// Un compte désactivé n'en reçoit pas : il ne se connectera plus de toute façon.
-		if (!utilisateur?.confirme || utilisateur.desactive) return;
+		// Un compte en attente n'en reçoit pas. Un profil désactivé (flag côté API) non plus :
+		// le contrôle est refait dans le travail différé, au moment de l'envoi.
+		if (!utilisateur?.confirme) return;
 		setImmediate(() => {
 			this.#envoyer(utilisateur, origine).catch((erreur) => {
 				console.error(`Lien de réinitialisation de ${utilisateur.username} non envoyé :`, erreur);
@@ -59,7 +72,7 @@ export class Reinitialisation {
 		const compte = this.comptes.parId(lu.compteId);
 		// Une adresse changée depuis l'envoi rend le lien caduc : il visait l'ancienne boîte.
 		// Un compte désactivé non plus : le lien ne servirait à rien.
-		if (!compte?.confirme || compte.desactive || compte.email !== lu.email) return null;
+		if (!compte?.confirme || compte.email !== lu.email) return null;
 		return compte;
 	}
 
@@ -68,6 +81,10 @@ export class Reinitialisation {
 	 * lien de réinitialisation ou de changement d'adresse encore en circulation. */
 	async reinitialiser(jeton: string, motDePasse: string): Promise<Utilisateur> {
 		const compte = this.lire(jeton);
+		if (compte && (await this.#estDesactive(compte.username))) {
+			this.jetons.consommer(jeton);
+			throw new ErreurConfirmation(LIEN_INVALIDE);
+		}
 		if (!compte) throw new ErreurConfirmation(LIEN_REINITIALISATION_INVALIDE);
 		const refus = erreurMotDePasse(motDePasse);
 		if (refus) throw new ErreurMotDePasse(refus);
@@ -79,6 +96,8 @@ export class Reinitialisation {
 	}
 
 	async #envoyer(utilisateur: Utilisateur, origine: string): Promise<void> {
+		// Le flag `desactive` vit dans le profil, côté API : vérifié ici, au moment de l'envoi.
+		if (await this.#estDesactive(utilisateur.username)) return;
 		const jeton = this.jetons.emettre(
 			utilisateur.id,
 			utilisateur.email,

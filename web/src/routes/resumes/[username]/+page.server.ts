@@ -43,7 +43,7 @@ export const load: PageServerLoad = async ({ locals, url, params }) => {
 		total,
 		aSuite,
 		// Un tableau et non le Set : ce qui part vers la page doit se sérialiser.
-		lues: [...contexte().journeesLues.lues(utilisateur, params.username)],
+		lues: [...(await contexte().journeesLues.lues(utilisateur, params.username))],
 		passage,
 		erreur
 	};
