@@ -30,6 +30,8 @@ from rssresume.categories import Catalogue, CatalogueOuvert
 from rssresume.certfr.stack import CLE_STACK
 from rssresume.profil import (
     CLE_CATEGORIES,
+    CLE_DESACTIVE,
+    CLE_GABARIT,
     CLE_EMAIL,
     CLE_FLUX_EXCLUS,
     CLE_GABARIT,
@@ -94,6 +96,30 @@ _SELECT_RETOURS = """
 SELECT retours.profil_id, retours.jour, retours.avis, retours.commentaire, retours.vote_le,
        profils.username
 FROM retours LEFT JOIN profils ON profils.id = retours.profil_id
+"""
+
+#: L'usage du site, enregistré par l'API à la demande du site : une consultation, une
+#: écoute d'audio, une journée lue. Keyed par `profil_id` comme les retours, avec clé
+#: étrangère : un profil supprimé emporte son usage avec lui (annihilation).
+_SCHEMA_USAGE = """
+CREATE TABLE IF NOT EXISTS consultations (
+    profil_id TEXT NOT NULL REFERENCES profils (id) ON DELETE CASCADE,
+    jour      TEXT NOT NULL,
+    PRIMARY KEY (profil_id, jour)
+);
+CREATE TABLE IF NOT EXISTS ecoutes (
+    profil_id TEXT NOT NULL REFERENCES profils (id) ON DELETE CASCADE,
+    jour      TEXT NOT NULL,
+    journee   TEXT NOT NULL,
+    PRIMARY KEY (profil_id, jour, journee)
+);
+CREATE TABLE IF NOT EXISTS journees_lues (
+    profil_id TEXT NOT NULL REFERENCES profils (id) ON DELETE CASCADE,
+    date      TEXT NOT NULL,
+    origine   TEXT NOT NULL CHECK (origine IN ('pages', 'audio')),
+    lue_le    TEXT NOT NULL,
+    PRIMARY KEY (profil_id, date)
+);
 """
 
 
@@ -169,6 +195,8 @@ class Fiche:
             # Toujours servie, `null` quand le profil n'a pas été construit d'un gabarit :
             # l'administration affiche alors « N/A » plutôt qu'un libellé trompeur.
             "gabarit": self.document.get(CLE_GABARIT),
+            # Toujours servie : la connexion du site la lit pour refuser un profil désactivé.
+            "desactive": self.document.get(CLE_DESACTIVE) is True,
             "modifie_le": self.modifie_le,
         }
         if CLE_AXES in self.document:
@@ -184,7 +212,8 @@ class Fiche:
 #: de POST ou PUT peut porter, validé ensuite par `profil_depuis_dict`.
 CLEFS_DU_FORMAT = (
     CLE_PROFIL, CLE_STACK, CLE_EMAIL, CLE_PRENOM, CLE_SECURITE, CLE_AXES, CLE_CATEGORIES,
-    CLE_FLUX_EXCLUS, CLE_GABARIT,
+    CLE_FLUX_EXCLUS, CLE_GABARIT, CLE_DESACTIVE,
+
 )
 
 
@@ -284,6 +313,10 @@ def document_normalise(
             "metier": gabarit["metier"].strip(),
             "libelle": gabarit["libelle"].strip(),
         }
+    # La désactivation est dans le brut validé tel quel : c'est un booléen, pas un texte.
+    if brut.get(CLE_DESACTIVE) is not None:
+        document[CLE_DESACTIVE] = brut[CLE_DESACTIVE]
+
     return document
 
 
@@ -320,6 +353,7 @@ class AnnuaireSqlite(Annuaire):
             connexion.execute(_SCHEMA)
             connexion.execute(_SCHEMA_CATEGORIES)
             connexion.execute(_SCHEMA_RETOURS)
+            connexion.executescript(_SCHEMA_USAGE)
             yield connexion
         finally:
             connexion.close()
@@ -484,13 +518,40 @@ class AnnuaireSqlite(Annuaire):
         return Fiche(fiche.id, fiche.username, document, fiche.cree_le, horodatage)
 
     def supprimer(self, username: str) -> None:
-        """Retire le profil de la base, et de la tournée. Ses sorties restent sur le disque."""
+        """Retire le profil de la base, et de la tournée, et tout son usage : retours
+        compris (annihilation — plus de clé étrangère volontaire), les tables d'usage
+        partant en cascade. Ses sorties sont effacées par la route appelante, juste
+        avant cette ligne."""
         with self._ecriture() as connexion:
+            fiche = connexion.execute(
+                "SELECT id FROM profils WHERE username = ?", (username,)
+            ).fetchone()
+            if fiche is None:
+                raise ProfilInconnu(f"Profil inconnu : « {username} ».")
+            connexion.execute("DELETE FROM retours WHERE profil_id = ?", (fiche[0],))
             supprimees = connexion.execute(
                 "DELETE FROM profils WHERE username = ?", (username,)
             ).rowcount
         if not supprimees:
             raise ProfilInconnu(f"Profil inconnu : « {username} ».")
+
+    # --- La tournée : les profils désactivés ne sont pas servis -------------------------
+
+    def cibles(self, username: str | None = None) -> list[str]:
+        """Comme la base, moins les profils dont le document porte `desactive` : un profil
+        désactivé ne reçoit plus ni digest ni envoi. Demandé explicitement (`--profil`),
+        il est servi quand même : un diagnostic ne dépend pas du flag."""
+        if username is not None:
+            return super().cibles(username)
+        with self._connexion() as connexion:
+            lignes = connexion.execute(
+                "SELECT username, document FROM profils ORDER BY username"
+            ).fetchall()
+        return [
+            username
+            for username, document in lignes
+            if json.loads(document).get(CLE_DESACTIVE) is not True
+        ]
 
     # --- Les retours sur les journées ------------------------------------------------
 
@@ -534,6 +595,68 @@ class AnnuaireSqlite(Annuaire):
                 (limite,),
             ).fetchall()
         return [_retour(ligne) for ligne in lignes]
+
+    # --- L'usage enregistré par le site -------------------------------------------------
+
+    def noter_consultation(self, username: str, jour: str) -> None:
+        """Une consultation de la liste des résumés, une fois par profil et par jour."""
+        fiche = self.fiche(username)
+        with self._ecriture() as connexion:
+            connexion.execute(
+                "INSERT OR IGNORE INTO consultations (profil_id, jour) VALUES (?, ?)",
+                (fiche.id, jour),
+            )
+
+    def noter_ecoute(self, username: str, jour: str, journee: str) -> None:
+        """Une écoute d'un audio servi, une fois par profil, jour d'écoute et journée."""
+        fiche = self.fiche(username)
+        with self._ecriture() as connexion:
+            connexion.execute(
+                "INSERT OR IGNORE INTO ecoutes (profil_id, jour, journee) VALUES (?, ?, ?)",
+                (fiche.id, jour, journee),
+            )
+
+    def noter_journee_lue(self, username: str, date: str, origine: str) -> None:
+        """Une journée lue (pages ou audio) : la première origine lue est celle qui reste."""
+        fiche = self.fiche(username)
+        with self._ecriture() as connexion:
+            connexion.execute(
+                "INSERT OR IGNORE INTO journees_lues (profil_id, date, origine, lue_le) VALUES (?, ?, ?, ?)",
+                (fiche.id, date, origine, _maintenant()),
+            )
+
+    def journees_lues(self, username: str) -> list[str]:
+        """Les dates de journées lues par ce profil, pour les marquer dans la liste."""
+        fiche = self.fiche(username)
+        with self._connexion() as connexion:
+            lignes = connexion.execute(
+                "SELECT date FROM journees_lues WHERE profil_id = ? ORDER BY date DESC",
+                (fiche.id,),
+            ).fetchall()
+        return [ligne[0] for ligne in lignes]
+
+    def usage(self, jours: int) -> list[dict]:
+        """L'usage agrégé par profil sur les `jours` derniers jours, pour l'administration :
+        consultations, écoutes et votes (par date de vote). Trié par nom."""
+        limite = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=jours - 1)).date().isoformat()
+        with self._connexion() as connexion:
+            lignes = connexion.execute(
+                """
+                SELECT profils.username AS username,
+                    (SELECT COUNT(*) FROM consultations c
+                      WHERE c.profil_id = profils.id AND c.jour >= :limite) AS consultations,
+                    (SELECT COUNT(*) FROM ecoutes e
+                      WHERE e.profil_id = profils.id AND e.jour >= :limite) AS ecoutes,
+                    (SELECT COUNT(*) FROM retours r
+                      WHERE r.profil_id = profils.id AND r.vote_le >= :limite) AS retours
+                FROM profils ORDER BY profils.username
+                """,
+                {"limite": limite},
+            ).fetchall()
+        return [
+            {"username": username, "consultations": consultations, "ecoutes": ecoutes, "retours": retours}
+            for username, consultations, ecoutes, retours in lignes
+        ]
 
     # --- Le catalogue des catégories -------------------------------------------------
 

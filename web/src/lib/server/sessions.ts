@@ -54,7 +54,8 @@ export class Sessions {
 		}
 		const utilisateur = this.comptes.parId(ligne.compte_id);
 		// La connexion refuse déjà un compte en attente ; la session le refuse aussi, pour
-		// que la règle ne dépende pas d'un seul point d'entrée.
+		// que la règle ne dépende pas d'un seul point d'entrée. Un compte désactivé a ses
+		// sessions supprimées à la désactivation : plus besoin de le relire ici.
 		if (!utilisateur?.confirme) return null;
 		this.comptes.noterDerniereConnexion(ligne.compte_id);
 		let expireLe = ligne.expire_le;

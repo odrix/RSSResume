@@ -28,6 +28,16 @@ describe('Sessions', () => {
 		expect(sessions.valider(jeton)).toBeNull();
 	});
 
+	it("la désactivation révoque les sessions en cours", async () => {
+		const { comptes, creerConfirme, sessions } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+		const { jeton } = sessions.ouvrir(moi.id);
+		expect(sessions.valider(jeton)).not.toBeNull();
+		// Le flag desactive vit dans le profil (côté API) ; ici, seules les sessions partent.
+		comptes.revoquerAcces(moi.id);
+		expect(sessions.valider(jeton)).toBeNull();
+	});
+
 	it('ne stocke pas le jeton en clair', async () => {
 		const { base, creerConfirme, sessions } = monter();
 		const moi = await creerConfirme('moi@example.com', 'moi');

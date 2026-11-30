@@ -382,10 +382,15 @@ class RouteProfil(Route):
         requete.repondre_json(200, fiche.complet_json())
 
     def delete(self, requete, username):
-        """Retire le profil de la base. Ses journées restent sur le disque : effacer des
-        audios est irréversible, et une suppression par erreur se recrée avec le même id
-        par l'import."""
-        self.fiche(username)
+        """Retire le profil de la base, et ses sorties du disque juste avant : un profil
+        supprimé ne génère plus rien, ses journées et audios n'ont plus de raison d'être.
+        Si l'effacement des fichiers échoue, la ligne reste en base et la suppression est
+        retentable."""
+        fiche = self.fiche(username)
+        try:
+            self.sorties.supprimer(fiche.id)
+        except OSError as exc:
+            raise ErreurApi(500, f"Les sorties de « {username} » n'ont pas pu être effacées : {exc}")
         try:
             self.annuaire.supprimer(username)
         except ProfilInconnu as exc:
@@ -540,6 +545,97 @@ class RouteCoutsProfil(Route):
         requete.repondre_json(200, self.sorties.couts(fiche.id, dt.date.today()))
 
 
+class _RouteUsage(Route):
+    """Une ressource d'usage sous `/api/v1/profils/{username}/…`, enregistrée par le site.
+
+    Le site a déjà vérifié qui agit ; l'API ne connaît que le profil. Un profil inconnu
+    est un 404, un corps mal formé un 422. L'enregistrement est idempotent (`INSERT OR
+    IGNORE`) : rejouer une écriture ne compte pas deux fois.
+    """
+
+    def _fiche(self, username: str) -> Fiche:
+        try:
+            return self.fiche(username)
+        except ProfilInconnu as exc:
+            raise ErreurApi(404, str(exc)) from exc
+
+    def _corps(self, requete) -> dict:
+        corps = requete.corps_json()
+        if not isinstance(corps, dict):
+            raise ErreurApi(422, "Un objet JSON est attendu.")
+        return corps
+
+    def _jour(self, corps: dict, cle: str = "jour") -> str:
+        jour = corps.get(cle)
+        if not isinstance(jour, str) or date_valide(jour) is None:
+            raise ErreurApi(422, f"« {cle} » est une date AAAA-MM-JJ.")
+        return jour
+
+
+class RouteConsultation(_RouteUsage):
+    """`/api/v1/profils/{username}/consultations` : une consultation de la liste des résumés."""
+
+    motif = re.compile(re.escape(PREFIXE) + r"/profils/([^/]+)/consultations")
+    methodes = ("POST",)
+
+    def post(self, requete, username):
+        fiche = self._fiche(username)
+        jour = self._jour(self._corps(requete))
+        self.annuaire.noter_consultation(fiche.username, jour)
+        requete.repondre_json(200, {"username": fiche.username, "jour": jour})
+
+
+class RouteEcoute(_RouteUsage):
+    """`/api/v1/profils/{username}/ecoutes` : une écoute d'un audio servi par le site."""
+
+    motif = re.compile(re.escape(PREFIXE) + r"/profils/([^/]+)/ecoutes")
+    methodes = ("POST",)
+
+    def post(self, requete, username):
+        fiche = self._fiche(username)
+        corps = self._corps(requete)
+        self.annuaire.noter_ecoute(fiche.username, self._jour(corps), self._jour(corps, "journee"))
+        requete.repondre_json(200, {"username": fiche.username})
+
+
+class RouteJourneesLues(_RouteUsage):
+    """`/api/v1/profils/{username}/journees_lues` : les journées lues, et leur marquage."""
+
+    motif = re.compile(re.escape(PREFIXE) + r"/profils/([^/]+)/journees_lues")
+    methodes = ("GET", "POST")
+
+    def get(self, requete, username):
+        fiche = self._fiche(username)
+        requete.repondre_json(200, {"dates": self.annuaire.journees_lues(fiche.username)})
+
+    def post(self, requete, username):
+        fiche = self._fiche(username)
+        corps = self._corps(requete)
+        origine = corps.get("origine")
+        if origine not in ("pages", "audio"):
+            raise ErreurApi(422, "« origine » vaut « pages » ou « audio ».")
+        self.annuaire.noter_journee_lue(fiche.username, self._jour(corps, "date"), origine)
+        requete.repondre_json(200, {"username": fiche.username})
+
+
+class RouteUsage(Route):
+    """`/api/v1/usage?jours=7` : l'usage agrégé par profil, pour l'administration du site."""
+
+    motif = re.compile(re.escape(PREFIXE) + r"/usage")
+    methodes = ("GET",)
+
+    def get(self, requete, *parametres):
+        valeurs = requete.parametres_query().get("jours")
+        brut = valeurs[0] if valeurs else None
+        try:
+            fenetre = int(brut) if brut is not None else 7
+        except ValueError:
+            raise ErreurApi(422, "« jours » est un entier.")
+        if not 1 <= fenetre <= 365:
+            raise ErreurApi(422, "« jours » vaut entre 1 et 365.")
+        requete.repondre_json(200, self.annuaire.usage(fenetre))
+
+
 #: Les routes servies, dans l'ordre où elles sont essayées.
 ROUTES = (
     RouteDesabonnementLecture,
@@ -556,4 +652,8 @@ ROUTES = (
     RoutePassage,
     RouteGabarits,
     RouteCategoriesProposees,
+    RouteConsultation,
+    RouteEcoute,
+    RouteJourneesLues,
+    RouteUsage,
 )

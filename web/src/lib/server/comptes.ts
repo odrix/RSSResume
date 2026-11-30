@@ -207,7 +207,8 @@ export class Comptes {
 
 	/** Vérifie le mot de passe, confirmé ou non : c'est à l'appelant de refuser un compte en
 	 * attente, avec un message que seul le titulaire du mot de passe verra.
-	 * Retourne null si le compte n'existe pas ou n'a pas de mot de passe. */
+	 * Retourne null si le compte n'existe pas, n'a pas de mot de passe, ou est désactivé :
+	 * un compte désactivé ne se connecte plus par aucune voie. */
 	async authentifier(email: string, motDePasse: string): Promise<Utilisateur | null> {
 		const ligne = this.base
 			.prepare('SELECT id, hash FROM comptes WHERE email = ?')
@@ -218,7 +219,10 @@ export class Comptes {
 			return null;
 		}
 		if (!ligne.hash) return null; // Compte sans mot de passe (magic-link uniquement)
-		if (!(await this.hacheur.verifier(ligne.hash, motDePasse))) return null;
+		// La vérification a lieu même pour un compte désactivé : le temps de réponse ne doit
+		// pas dire que le compte est désactivé avant que le mot de passe ne soit tranché.
+		const bon = await this.hacheur.verifier(ligne.hash, motDePasse);
+		if (!bon) return null;
 		return this.parId(ligne.id);
 	}
 
@@ -264,8 +268,32 @@ export class Comptes {
 		return ligne ? this.#utilisateur(ligne) : null;
 	}
 
+	/** Annihile un compte : la ligne part, et avec elle tout ce qui en dépend en cascade
+	 * (sessions, jetons, destinataires en attente). L'email et le username redeviennent
+	 * libres. L'usage et les retours du profil partent côté API, avec le profil. */
 	supprimer(id: number): void {
 		this.base.prepare('DELETE FROM comptes WHERE id = ?').run(id);
+	}
+
+	/** Désactive un compte : la ligne reste (l'unicité email/username bloque la réinscription),
+	 * mais plus aucune connexion n'est possible, et tout l'historique du compte est vidé.
+	 *
+	 * Des DELETE explicites plutôt qu'un `ON DELETE CASCADE` : la ligne `comptes` est gardée,
+	 * et `retours` est keyed par username, pas par id de compte. Le hash part avec : même le
+	 * bon mot de passe ne devra plus ouvrir quoi que ce soit. */
+	/** Révoque tous les accès actifs d'un compte : sessions et jetons email. Appelé quand
+	 * l'administration désactive le compte (le flag `desactive` vit dans le profil, côté
+	 * API) : la déconnexion est immédiate, sans attendre l'expiration des sessions. */
+	revoquerAcces(id: number): void {
+		this.base.exec('BEGIN');
+		try {
+			this.base.prepare('DELETE FROM sessions WHERE compte_id = ?').run(id);
+			this.base.prepare('DELETE FROM jetons_email WHERE compte_id = ?').run(id);
+			this.base.exec('COMMIT');
+		} catch (erreur) {
+			this.base.exec('ROLLBACK');
+			throw erreur;
+		}
 	}
 
 	/** Supprime les comptes jamais confirmés depuis plus de sept jours. Ils n'ont pas de
@@ -314,58 +342,10 @@ export class Comptes {
 		);
 	}
 
-	consultationsSeptJours(id: number): number {
-		const debut = new Date(this.maintenant() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-		const ligne = this.base
-			.prepare('SELECT COUNT(*) AS nombre FROM consultations WHERE compte_id = ? AND jour >= ?')
-			.get(id, debut) as { nombre: number };
-		return ligne.nombre;
-	}
-
 	parUsername(username: string): Utilisateur | null {
 		const ligne = this.base
 			.prepare(`SELECT ${COLONNES} FROM comptes WHERE username = ?`)
 			.get(username) as LigneCompte | undefined;
 		return ligne ? this.#utilisateur(ligne) : null;
-	}
-
-	/** Compte une écoute d'un audio servi : une fois par compte, par jour d'écoute et par
-	 * journée audio. `INSERT OR IGNORE` : re-servir le même audio le même jour ne compte qu'une fois. */
-	noterEcoute(compteId: number, journee: string): void {
-		const jour = new Date(this.maintenant()).toISOString().slice(0, 10);
-		this.base
-			.prepare('INSERT OR IGNORE INTO ecoutes (compte_id, jour, journee) VALUES (?, ?, ?)')
-			.run(compteId, jour, journee);
-	}
-
-	ecoutesSeptJours(id: number): number {
-		const debut = new Date(this.maintenant() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-		const ligne = this.base
-			.prepare('SELECT COUNT(*) AS nombre FROM ecoutes WHERE compte_id = ? AND jour >= ?')
-			.get(id, debut) as { nombre: number };
-		return ligne.nombre;
-	}
-
-	/** Garde le vote d'un profil sur une journée, au nom du profil et non du compte : un
-	 * destinataire de la lettre vote par le lien signé sans avoir de compte. Un second vote
-	 * sur la même journée remplace le premier, comme côté API, et porte la date du jour. */
-	noterRetour(username: string, journee: string, avis: Avis): void {
-		const voteLe = new Date(this.maintenant()).toISOString().slice(0, 10);
-		this.base
-			.prepare(
-				`INSERT INTO retours (username, journee, avis, vote_le) VALUES (?, ?, ?, ?)
-				ON CONFLICT (username, journee) DO UPDATE SET avis = excluded.avis, vote_le = excluded.vote_le`
-			)
-			.run(username, journee, avis, voteLe);
-	}
-
-	/** Les retours donnés dans les 7 derniers jours, par date de vote et non par journée du
-	 * digest : un vote récent sur une vieille lettre compte. */
-	retoursSeptJours(username: string): number {
-		const debut = new Date(this.maintenant() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-		const ligne = this.base
-			.prepare('SELECT COUNT(*) AS nombre FROM retours WHERE username = ? AND vote_le >= ?')
-			.get(username, debut) as { nombre: number };
-		return ligne.nombre;
 	}
 }

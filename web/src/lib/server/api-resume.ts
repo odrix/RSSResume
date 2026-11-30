@@ -148,6 +148,46 @@ export class ClientApiResume {
 		return this.#json('PUT', this.#profil(username), corpsProfil(saisie, true));
 	}
 
+	/** Pose ou retire la désactivation d'un profil (admin seulement côté site). Le flag vit
+	 * dans le document du profil : c'est aussi la tournée qui le lit pour ne plus servir. */
+	definirDesactive(username: string, desactive: boolean): Promise<Profil> {
+		return this.#json('PUT', this.#profil(username), { desactive });
+	}
+
+	noterConsultation(username: string, jour: string): Promise<void> {
+		return this.#json('POST', `${this.#profil(username)}/consultations`, { jour }).then(() => undefined);
+	}
+
+	noterEcoute(username: string, jour: string, journee: string): Promise<void> {
+		return this.#json('POST', `${this.#profil(username)}/ecoutes`, { jour, journee }).then(() => undefined);
+	}
+
+	noterJourneeLue(username: string, date: string, origine: 'pages' | 'audio'): Promise<void> {
+		return this.#json('POST', `${this.#profil(username)}/journees_lues`, { date, origine }).then(() => undefined);
+	}
+
+	lireJourneesLues(username: string): Promise<string[]> {
+		return this.#json<{ dates: string[] }>('GET', `${this.#profil(username)}/journees_lues`).then((r) => r.dates);
+	}
+
+	/** Vrai si le profil est désactivé par l'administration. Un profil absent (404) n'est pas
+	 * désactivé : un compte peut exister avant son profil. L'API en panne propage l'erreur :
+	 * l'appelant décide (la connexion refuse plutôt que de laisser entrer sans vérifier). */
+	async estDesactive(username: string): Promise<boolean> {
+		try {
+			const profil = await this.lireProfil(username);
+			return profil.desactive ?? false;
+		} catch (erreur) {
+			if (erreur instanceof ErreurApi && erreur.introuvable) return false;
+			throw erreur;
+		}
+	}
+
+	/** L'usage agrégé par profil sur `jours` jours, pour l'administration. */
+	lireUsage(jours: number): Promise<{ username: string; consultations: number; ecoutes: number; retours: number }[]> {
+		return this.#json('GET', `/api/v1/usage?jours=${jours}`);
+	}
+
 	async supprimerProfil(username: string): Promise<void> {
 		await this.#json('DELETE', this.#profil(username));
 	}

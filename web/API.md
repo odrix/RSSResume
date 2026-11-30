@@ -108,8 +108,10 @@ absent et liste vide y valent tous deux le défaut.
 
 ### `GET /api/v1/profils/{username}`
 
-- `200` → `{"id", "username", "profil", "stack", "email", "prenom", "securite", "gabarit", "modifie_le"}`,
-  plus `axes` et `categories` quand le profil les déclare
+- `200` → `{"id", "username", "profil", "stack", "email", "prenom", "securite", "gabarit", "desactive", "modifie_le"}`,
+  plus `axes` et `categories` quand le profil les déclare. `desactive` est toujours servie
+  (`false` par défaut) : posée par l'administration du site (seule habilitée à l'écrire),
+  elle exclut le profil de la tournée (ni digest ni envoi) et la connexion est refusée.
 - `404`
 
 ### `PUT /api/v1/profils/{username}`
@@ -124,6 +126,21 @@ ainsi à un enregistrement qui ne le connaît pas.
 
 - `200` → le profil complet, `modifie_le` mis à jour, `id` inchangé
 - `404`, `422` (avec `champ` quand une clé est en cause)
+
+### `POST /api/v1/profils/{username}/consultations` · `/ecoutes` · `/journees_lues`
+
+L'usage du site, enregistré par le site lui-même dans `profils.sqlite` (il n'y a plus de
+base d'usage côté web) : une consultation de la liste (`{"jour": "AAAA-MM-JJ"}`), une écoute
+d'audio (`{"jour", "journee"}`), une journée lue (`{"date", "origine": "pages"|"audio"}`).
+Idempotentes (`INSERT OR IGNORE`). `GET …/journees_lues` rend `{"dates": [...]}`.
+
+- `200`, `404` (profil inconnu), `422` (corps mal formé)
+
+### `GET /api/v1/usage?jours=7`
+
+L'usage agrégé par profil sur la fenêtre (1–365 jours, défaut 7), pour l'administration :
+`[{"username", "consultations", "ecoutes", "retours"}]`. Les retours comptent par date de
+vote. `200`, `422`.
 
 ### `GET /api/v1/profils/{username}/categories`
 
@@ -148,9 +165,12 @@ des catégories est masquée et la clé n'est pas envoyée.
 
 - `204`, sans corps
 - `404`
+- `500` si le dossier de sortie du profil n'a pas pu être effacé (la ligne reste en base, la suppression est retentable)
 
-Le site ne l'appelle pas aujourd'hui (le profil n'est créé qu'à la confirmation du compte) ;
-il fait partie du contrat pour l'administration à venir.
+Efface le dossier de sortie du profil (`output/{id}/` : journées, audios, lettre) **juste
+avant** de retirer sa ligne de la base : un profil supprimé ne génère plus rien et ne
+laisse plus de fichiers. C'est ce que fait l'administration du site quand elle supprime
+un compte.
 
 ### `GET /api/v1/profils/{username}/journees`
 

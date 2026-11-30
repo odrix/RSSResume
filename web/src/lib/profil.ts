@@ -130,6 +130,9 @@ export interface Profil {
 	/** Dernier gabarit appliqué pour construire le profil ; `null` quand il n'y en a pas
 	 * (inscription « Autre », profil écrit à la main). L'administration affiche « N/A ». */
 	gabarit?: GabaritChoisi | null;
+	/** Posé par l'administration du site : la tournée ne sert plus ce profil (ni digest ni
+	 * envoi) et la connexion est refusée. Toujours servie par l'API, `false` par défaut. */
+	desactive?: boolean;
 	modifie_le: string;
 }
 

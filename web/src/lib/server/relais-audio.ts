@@ -7,7 +7,7 @@
  */
 
 import { ErreurApi, type ClientApiResume } from './api-resume.js';
-import { type Comptes, type Utilisateur } from './comptes.js';
+import type { Comptes, Utilisateur } from './comptes.js';
 import { MOTIF_USERNAME } from './validation.js';
 
 export interface CheminAudio {
@@ -78,12 +78,13 @@ export class RelaisAudio {
 		return new Response(amont.body, { status: amont.status, headers: entetes });
 	}
 
-	/** L'écoute est portée par le profil dont l'audio est servi, pas par celle ou celui qui
-	 * écoute : un administrateur qui écoute la journée d'un autre compte pour celui-ci. Sans
-	 * compte pour ce profil, l'écoute n'est pas traçable et n'est pas écrite. */
+	/** L'écoute est portée par le profil dont l'audio est servi, via l'API (l'usage vit dans
+	 * `profils.sqlite`) : best-effort, un relais qui marche ne plante pas sur un compteur. */
 	#noterEcoute(chemin: CheminAudio): void {
-		const compte = this.comptes.parUsername(chemin.username);
-		if (compte) this.comptes.noterEcoute(compte.id, chemin.date);
+		const jour = new Date().toISOString().slice(0, 10);
+		this.api
+			.noterEcoute(chemin.username, jour, chemin.date)
+			.catch((erreur: unknown) => console.error(`Écoute de ${chemin.username}/${chemin.date} non enregistrée :`, erreur));
 	}
 }
 

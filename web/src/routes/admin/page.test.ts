@@ -14,12 +14,20 @@ import Page from './+page.svelte';
 const etat = vi.hoisted(() => ({ env: null as unknown }));
 vi.mock('#lib/server/contexte.js', () => ({ contexte: () => etat.env }));
 
-const { load } = await import('./+page.server.js');
+const { load, actions } = await import('./+page.server.js');
 
 type Env = ReturnType<typeof monter>;
 
 function evenement(utilisateur: Utilisateur | null, recherche = '') {
 	return { locals: { utilisateur }, url: new URL(`https://site.test/admin${recherche}`) } as never;
+}
+
+/** L'événement d'un POST de l'action `?/supprimer` avec le champ username. */
+function evenementSuppression(utilisateur: Utilisateur | null, username: string) {
+	const formulaire = new FormData();
+	formulaire.set('username', username);
+	const requete = new Request('https://site.test/admin?/supprimer', { method: 'POST', body: formulaire });
+	return { request: requete, locals: { utilisateur }, url: new URL('https://site.test/admin') } as never;
 }
 
 function rendre(data: unknown): string {
@@ -228,20 +236,20 @@ describe('/admin, les lignes et les stats', () => {
 		await env.api.creerProfil('sanscompte', { profil: 'Veille', stack: [], email: [], prenom: '', securite: 'exploitant' });
 
 		// Deux écoutes pour bea (deux journées), une pour cle, une vieille hors fenêtre.
-		env.comptes.noterEcoute(bea.id, ilYa(1));
-		env.comptes.noterEcoute(bea.id, ilYa(2));
-		env.comptes.noterEcoute(bea.id, ilYa(2)); // même journée, même jour : une seule
-		env.comptes.noterEcoute(cle.id, AUIJOURD_HUI);
-		env.base
-			.prepare('INSERT OR IGNORE INTO ecoutes (compte_id, jour, journee) VALUES (?, ?, ?)')
-			.run(bea.id, ilYa(10), ilYa(10));
+		// L'usage est enregistré côté API, comme le fait le site.
+		await env.api.noterEcoute('bea', ilYa(1), ilYa(1));
+		await env.api.noterEcoute('bea', ilYa(2), ilYa(2));
+		await env.api.noterEcoute('bea', ilYa(2), ilYa(2)); // même journée, même jour : une seule
+		await env.api.noterEcoute('cle', AUIJOURD_HUI, AUIJOURD_HUI);
+		await env.api.noterEcoute('bea', ilYa(10), ilYa(10));
 
 		// Des retours venus du lien de la lettre, pour bea et pour un profil sans compte.
-		env.comptes.noterRetour('bea', ilYa(1), 'utile');
-		env.comptes.noterRetour('bea', ilYa(3), 'pas_utile');
-		env.comptes.noterRetour('bea', ilYa(3), 'utile'); // remplacé : toujours une journée
-		env.comptes.noterRetour('sanscompte', AUIJOURD_HUI, 'pas_utile');
-		env.base.prepare('INSERT INTO retours (username, journee, avis) VALUES (?, ?, ?)').run('bea', ilYa(10), 'utile');
+		await env.api.voter('bea', ilYa(1), 'utile', '');
+		await env.api.voter('bea', ilYa(3), 'pas_utile', '');
+		await env.api.voter('bea', ilYa(3), 'utile', ''); // remplacé : toujours une journée
+		await env.api.voter('sanscompte', AUIJOURD_HUI, 'pas_utile', '');
+		// Voté aujourd'hui sur une vieille lettre : le retour compte (fenêtre = date de vote).
+		await env.api.voter('bea', ilYa(10), 'utile', '');
 
 		const membre = await env.creerConfirme('membre@example.com', 'membre');
 		expect(isHttpError(await leve(load(evenement(membre))))).toBe(true);
@@ -251,7 +259,7 @@ describe('/admin, les lignes et les stats', () => {
 		};
 		const parNom = (username: string) => data.lignes.find((ligne) => ligne.username === username)!;
 		expect(parNom('bea').ecoutes7j).toBe(2);
-		expect(parNom('bea').retours7j).toBe(2);
+		expect(parNom('bea').retours7j).toBe(3);
 		expect(parNom('cle').ecoutes7j).toBe(1);
 		expect(parNom('cle').retours7j).toBe(0);
 		expect(parNom('sanscompte').retours7j).toBe(1);
@@ -289,5 +297,138 @@ describe('/admin, les lignes et les stats', () => {
 		expect(html).toContain('Catégories suivies');
 		expect(html).toContain('Toutes les catégories');
 		expect(html).toContain('Décideur');
+	});
+});
+
+describe('/admin, désactiver / réactiver / supprimer un compte', () => {
+	let env: Env;
+
+	beforeEach(async () => {
+		env = monter();
+		await env.api.creerProfil('bea', { profil: 'Veille', stack: [], email: ['bea@example.com'], prenom: '', securite: 'exploitant' });
+		etat.env = env;
+	});
+
+	it('désactive un compte : flag dans le profil côté API, sessions révoquées en local', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		const bea = await env.creerConfirme('bea@example.com', 'bea');
+		env.sessions.ouvrir(bea.id);
+		await env.api.voter('bea', '2026-11-22', 'utile', '');
+
+		const resultat = (await actions.desactiver(evenementSuppression(admin, 'bea'))) as { desactive: string };
+
+		expect(resultat).toEqual({ desactive: 'bea' });
+		// Le flag est dans le profil : la tournée ne servira plus, la connexion le lira.
+		expect(await env.api.estDesactive('bea')).toBe(true);
+		// Sessions révoquées en local : plus de session valide.
+		expect(env.base.prepare('SELECT COUNT(*) AS n FROM sessions').get()).toEqual({ n: 0 });
+		// La ligne du compte reste, le profil aussi (soft delete).
+		expect(env.comptes.parUsername('bea')).not.toBeNull();
+		expect((await env.api.listerProfils()).map((p) => p.username)).toContain('bea');
+		// L'admin le voit désactivé, avec le bouton réactiver.
+		const data = (await load(evenement(admin))) as { lignes: { username: string; desactive: boolean }[] };
+		expect(data.lignes.find((l) => l.username === 'bea')?.desactive).toBe(true);
+		const html = rendre(data);
+		expect(html).toContain('désactivé');
+		expect(html).toContain('?/reactiver');
+	});
+
+	it('réactive un compte désactivé', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		await env.creerConfirme('bea@example.com', 'bea');
+		await env.api.definirDesactive('bea', true);
+
+		const resultat = (await actions.reactiver(evenementSuppression(admin, 'bea'))) as { reactive: string };
+
+		expect(resultat).toEqual({ reactive: 'bea' });
+		expect(await env.api.estDesactive('bea')).toBe(false);
+	});
+
+	it("réactiver refuse un compte qui n'est pas désactivé", async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		await env.creerConfirme('bea@example.com', 'bea');
+		expect(await actions.reactiver(evenementSuppression(admin, 'bea'))).toMatchObject({ status: 409 });
+	});
+
+	it('annihile un compte : profil et fichiers côté API, puis la ligne en base', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		const bea = await env.creerConfirme('bea@example.com', 'bea');
+		env.sessions.ouvrir(bea.id);
+
+		const resultat = (await actions.supprimer(evenementSuppression(admin, 'bea'))) as { supprime: string };
+
+		expect(resultat).toEqual({ supprime: 'bea' });
+		// Le profil est parti côté API (DELETE /profils/{username}, qui efface les sorties).
+		expect((await env.api.listerProfils()).map((p) => p.username)).not.toContain('bea');
+		expect(
+			env.fausseApi.requetes.some((r) => r.method === 'DELETE' && new URL(r.url).pathname === '/api/v1/profils/bea')
+		).toBe(true);
+		// La ligne du compte est partie, sessions en cascade.
+		expect(env.comptes.parUsername('bea')).toBeNull();
+		expect(env.comptes.conflit('bea@example.com', 'bea')).toBeNull();
+		expect(env.base.prepare('SELECT COUNT(*) AS n FROM sessions').get()).toEqual({ n: 0 });
+	});
+
+	it('supprime aussi un compte déjà désactivé, et un profil sans compte', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		await env.creerConfirme('bea@example.com', 'bea');
+		await env.api.definirDesactive('bea', true);
+
+		expect((await actions.supprimer(evenementSuppression(admin, 'bea'))) as unknown as Record<string, string>).toEqual({ supprime: 'bea' });
+		expect(env.comptes.parUsername('bea')).toBeNull();
+
+		// Un profil sans compte se supprime aussi (bouton tant que le profil existe).
+		await env.api.creerProfil('sanscompte', { profil: 'Veille', stack: [], email: [], prenom: '', securite: 'exploitant' });
+		expect((await actions.supprimer(evenementSuppression(admin, 'sanscompte'))) as unknown as Record<string, string>).toEqual({ supprime: 'sanscompte' });
+		expect((await env.api.listerProfils()).map((p) => p.username)).not.toContain('sanscompte');
+	});
+
+	it("en cas d’erreur API, rien de plus n'est fait : le compte reste intact", async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		await env.creerConfirme('bea@example.com', 'bea');
+		const apiEnPanne = new ClientApiResume({
+			baseUrl: 'http://api.test/',
+			jeton: JETON,
+			fetch: async (entree, init) => {
+				const requete = new Request(entree, init);
+				if (requete.method === 'DELETE') {
+					return new Response(JSON.stringify({ erreur: 'Erreur interne.' }), { status: 500 });
+				}
+				return env.fausseApi.traiter(requete);
+			}
+		});
+		etat.env = { ...env, api: apiEnPanne };
+
+		const resultat = (await actions.supprimer(evenementSuppression(admin, 'bea'))) as { status: number; data: { message: string } };
+
+		expect(resultat.status).toBe(502);
+		expect(resultat.data.message).toContain('Erreur interne.');
+		// Rien de plus : ni désactivé, ni supprimé, le profil est toujours là.
+		expect(await env.api.estDesactive('bea')).toBe(false);
+		expect(env.comptes.parUsername('bea')).not.toBeNull();
+		expect((await env.api.listerProfils()).map((p) => p.username)).toContain('bea');
+	});
+
+	it('refuse de supprimer ou désactiver un administrateur, et soi-même', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		const sousChef = await env.creerConfirme('souschef@example.com', 'souschef');
+		env.base.prepare("UPDATE comptes SET role = 'admin' WHERE id = ?").run(sousChef.id);
+
+		expect(await actions.supprimer(evenementSuppression(admin, 'souschef'))).toMatchObject({ status: 403 });
+		expect(await actions.desactiver(evenementSuppression(admin, 'souschef'))).toMatchObject({ status: 403 });
+		expect(await env.api.estDesactive('souschef')).toBe(false);
+
+		expect(await actions.supprimer(evenementSuppression(admin, 'chef'))).toMatchObject({ status: 403 });
+		expect(await actions.desactiver(evenementSuppression(admin, 'chef'))).toMatchObject({ status: 403 });
+	});
+
+	it("refuse un compte inconnu, et n'est pas ouvert à un membre", async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		const membre = await env.creerConfirme('bea@example.com', 'bea');
+
+		expect(await actions.desactiver(evenementSuppression(admin, 'inconnu'))).toMatchObject({ status: 404 });
+		expect(isHttpError(await leve(actions.supprimer(evenementSuppression(membre, 'bea'))), 404)).toBe(true);
+		expect(isRedirect(await leve(actions.supprimer(evenementSuppression(null, 'bea'))))).toBe(true);
+		expect(env.comptes.parUsername('bea')).not.toBeNull();
 	});
 });

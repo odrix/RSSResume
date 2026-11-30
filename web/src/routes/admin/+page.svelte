@@ -4,7 +4,7 @@
 	import Camembert from './Camembert.svelte';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
 
 	const format = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
 	const quand = (iso: string | null) => (iso ? format.format(new Date(iso)) : '-');
@@ -64,6 +64,16 @@
 {#if data.onglet === 'profils'}
 	<p class="attenue">{data.lignes.length} profil(s) ou compte(s).</p>
 
+	{#if form?.message}
+		<p class="message erreur" role="alert">{form.message}</p>
+	{:else if form && 'supprime' in form}
+		<p class="message succes" role="status">« {form.supprime} » a été supprimé : compte, profil, historique et fichiers de sortie effacés.</p>
+	{:else if form && 'desactive' in form}
+		<p class="message succes" role="status">Le compte de « {form.desactive} » est désactivé : plus de connexion possible, il peut être réactivé.</p>
+	{:else if form && 'reactive' in form}
+		<p class="message succes" role="status">Le compte de « {form.reactive} » est réactivé.</p>
+	{/if}
+
 	<div class="table-defile">
 		<table class="ligne-unique">
 			<thead>
@@ -87,6 +97,7 @@
 					<th scope="col">Coût/résumé 7 j</th>
 					<th scope="col" class="mobile-cache">Coût/résumé 30 j</th>
 					<th scope="col" class="mobile-cache">État email</th>
+					<th scope="col">État</th>
 					<th scope="col"><span class="visuellement-cache">Actions</span></th>
 				</tr>
 			</thead>
@@ -141,7 +152,42 @@
 						<td>{par7.montant} {par7.devise}</td>
 						<td class="mobile-cache">{par30.montant} {par30.devise}</td>
 						<td class="mobile-cache">{ligne.desabonne ? 'désabonné' : ligne.modifieLe === null ? 'sans profil' : 'actif'}</td>
-						<td><a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a></td>
+						<td>
+							{#if ligne.desactive}
+								<span class="attenue">désactivé</span>
+							{:else}
+								-
+							{/if}
+						</td>
+						<td>
+							<a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a>
+							{#if ligne.emailCompte && !ligne.desactive}
+								<form method="POST" action="?/desactiver" class="suppression">
+									<input type="hidden" name="username" value={ligne.username} />
+									<button type="submit" class="secondaire">Désactiver</button>
+								</form>
+							{:else if ligne.emailCompte && ligne.desactive}
+								<form method="POST" action="?/reactiver" class="suppression">
+									<input type="hidden" name="username" value={ligne.username} />
+									<button type="submit" class="secondaire">Réactiver</button>
+								</form>
+							{/if}
+							{#if ligne.emailCompte || ligne.modifieLe !== null}
+								<form
+									method="POST"
+									action="?/supprimer"
+									class="suppression"
+									onsubmit={(evenement) => {
+										if (!confirm(`Supprimer définitivement ${ligne.username} ? Compte, profil, historique et fichiers de sortie seront effacés.`)) {
+											evenement.preventDefault();
+										}
+									}}
+								>
+									<input type="hidden" name="username" value={ligne.username} />
+									<button type="submit" class="danger">Supprimer</button>
+								</form>
+							{/if}
+						</td>
 					</tr>
 				{/each}
 			</tbody>
@@ -290,6 +336,18 @@
 	 * Svelte l'échappe, le CSS seul le met en forme. */
 	.commentaire {
 		white-space: pre-wrap;
+	}
+
+	.suppression {
+		display: inline-block;
+		margin-left: 0.5rem;
+	}
+
+	.suppression .danger {
+		color: var(--texte);
+		background: var(--surface);
+		border: 3px solid var(--bord);
+		cursor: pointer;
 	}
 
 	.visuellement-cache {

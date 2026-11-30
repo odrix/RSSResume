@@ -77,7 +77,7 @@ describe('MagicLink', () => {
 		const { magicLink, comptes, courrier } = monter();
 		await magicLink.demander(EMAIL, ORIGINE, IP);
 
-		const utilisateur = magicLink.valider(jetonEnvoye(courrier));
+		const utilisateur = await magicLink.valider(jetonEnvoye(courrier));
 
 		expect(utilisateur?.email).toBe(EMAIL);
 		expect(comptes.parEmail(EMAIL)?.confirme).toBe(true);
@@ -88,8 +88,8 @@ describe('MagicLink', () => {
 		await magicLink.demander(EMAIL, ORIGINE, IP);
 		const jeton = jetonEnvoye(courrier);
 
-		expect(magicLink.valider(jeton)).not.toBeNull();
-		expect(magicLink.valider(jeton)).toBeNull();
+		expect(await magicLink.valider(jeton)).not.toBeNull();
+		expect(await magicLink.valider(jeton)).toBeNull();
 	});
 
 	it('invalide le lien précédent à chaque nouvelle demande', async () => {
@@ -99,13 +99,38 @@ describe('MagicLink', () => {
 		// Dans la même milliseconde : le double clic ne doit pas faire échouer la seconde demande.
 		await magicLink.demander(EMAIL, ORIGINE, IP);
 
-		expect(magicLink.valider(ancien)).toBeNull();
-		expect(magicLink.valider(jetonEnvoye(courrier))).not.toBeNull();
+		expect(await magicLink.valider(ancien)).toBeNull();
+		expect(await magicLink.valider(jetonEnvoye(courrier))).not.toBeNull();
 	});
 
-	it('refuse un jeton inconnu', () => {
+	it('refuse un jeton inconnu', async () => {
 		const { magicLink } = monter();
-		expect(magicLink.valider('inexistant')).toBeNull();
+		expect(await magicLink.valider('inexistant')).toBeNull();
+	});
+
+	it("n'envoie plus de lien à un profil désactivé, sans le dire", async () => {
+		const { magicLink, api, courrier, creerConfirme } = monter();
+		await creerConfirme(EMAIL, 'testuser');
+		await api.creerProfil('testuser', { profil: 'Veille', stack: [], email: [EMAIL], prenom: '', securite: 'exploitant' });
+		await api.definirDesactive('testuser', true);
+
+		const resultat = await magicLink.demander(EMAIL, ORIGINE, IP);
+
+		// Même réponse qu'une adresse inconnue, mais aucun email parti ni jeton émis.
+		expect(resultat).toEqual({ envoye: false, email: EMAIL });
+		expect(courrier.envoyes).toHaveLength(0);
+	});
+
+	it('refuse de valider un lien pour un profil désactivé entre-temps', async () => {
+		const { magicLink, api, courrier, creerConfirme } = monter();
+		await creerConfirme(EMAIL, 'testuser');
+		await api.creerProfil('testuser', { profil: 'Veille', stack: [], email: [EMAIL], prenom: '', securite: 'exploitant' });
+		await magicLink.demander(EMAIL, ORIGINE, IP);
+		const jeton = jetonEnvoye(courrier);
+
+		await api.definirDesactive('testuser', true);
+
+		expect(await magicLink.valider(jeton)).toBeNull();
 	});
 
 	it('garde les demandes déjà comptées en levant la clé primaire', () => {

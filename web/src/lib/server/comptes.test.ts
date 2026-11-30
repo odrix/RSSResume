@@ -132,79 +132,55 @@ describe('Comptes', () => {
 		expect(comptes.conflit('abandon@example.com', 'abandon')).toBeNull();
 	});
 
-	it('monte le schéma jusqu’à la version des écoutes et retours', () => {
+	it('monte le schéma jusqu’à la dernière version (table meta des migrations de données)', () => {
 		const base = ouvrirBase(':memory:');
-		expect(base.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+		expect(base.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
+		expect(base.prepare("SELECT name FROM sqlite_master WHERE name = 'meta'").get()).toBeTruthy();
 	});
 
-	it('compte une consultation une fois par compte et par jour', () => {
-		const h = { t: Date.parse('2026-11-23T10:00:00Z') };
-		const { base, comptes, sessions } = monter(() => h.t);
-		const moi = { id: 1 } as never;
-		const insert = base.prepare('INSERT INTO comptes (email, username, hash, role, cree_le, confirme_le) VALUES (?, ?, ?, ?, ?, ?)');
-		insert.run('moi@example.test', 'moi', 'faux', 'membre', new Date(h.t).toISOString(), new Date(h.t).toISOString());
-		const id = 1;
-		base.prepare('INSERT OR IGNORE INTO consultations (compte_id, jour) VALUES (?, ?)').run(id, '2026-11-23');
-		base.prepare('INSERT OR IGNORE INTO consultations (compte_id, jour) VALUES (?, ?)').run(id, '2026-11-23');
-		expect(base.prepare('SELECT COUNT(*) AS nombre FROM consultations WHERE compte_id = ?').get(id)).toEqual({ nombre: 1 });
-		expect(comptes.consultationsSeptJours(id)).toBe(1);
+	it('révoque les accès actifs d’un compte (sessions et jetons), garde le reste', async () => {
+		const { base, comptes, sessions, jetons, creerConfirme } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+		const autre = await creerConfirme('autre@example.com', 'autre');
+
+		sessions.ouvrir(moi.id);
+		jetons.emettre(moi.id, 'moi@example.com', 'magic-link');
+
+		comptes.revoquerAcces(moi.id);
+
+		// Sessions et jetons partis ; la ligne, le hash et l'historique restent.
+		expect(base.prepare('SELECT COUNT(*) AS n FROM sessions WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
+		expect(base.prepare('SELECT COUNT(*) AS n FROM jetons_email WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
+		expect(comptes.parId(moi.id)).not.toBeNull();
+		expect(base.prepare('SELECT hash FROM comptes WHERE id = ?').get(moi.id)).not.toEqual({ hash: null });
+		expect(await comptes.authentifier('moi@example.com', 'une phrase de passe')).not.toBeNull();
+		// L'autre compte n'est pas touché.
+		expect(await comptes.authentifier('autre@example.com', 'une phrase de passe')).not.toBeNull();
 	});
 
-	it('compte une écoute une fois par compte, par jour d’écoute et par journée', () => {
-		const h = { t: Date.parse('2026-11-23T10:00:00Z') };
-		const { base, comptes } = monter(() => h.t);
-		const insert = base.prepare('INSERT INTO comptes (email, username, hash, role, cree_le, confirme_le) VALUES (?, ?, ?, ?, ?, ?)');
-		insert.run('moi@example.test', 'moi', 'faux', 'membre', new Date(h.t).toISOString(), new Date(h.t).toISOString());
-		insert.run('autre@example.test', 'autre', 'faux', 'membre', new Date(h.t).toISOString(), new Date(h.t).toISOString());
-		const id = 1;
+	it('supprime un compte : la ligne part, les données d’auth partent en cascade', async () => {
+		const { base, comptes, sessions, jetons, creerConfirme } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+		const autre = await creerConfirme('autre@example.com', 'autre');
 
-		comptes.noterEcoute(id, '2026-11-22');
-		comptes.noterEcoute(id, '2026-11-22'); // même journée, même jour : une seule ligne
-		comptes.noterEcoute(id, '2026-11-21'); // autre journée le même jour : une de plus
-		expect(comptes.ecoutesSeptJours(id)).toBe(2);
+		sessions.ouvrir(moi.id);
+		jetons.emettre(moi.id, 'moi@example.com', 'magic-link');
+		base.prepare('INSERT OR IGNORE INTO consultations (compte_id, jour) VALUES (?, ?)').run(moi.id, '2026-11-23');
 
-		// Une écoute d’il y a huit jours ne compte plus dans les sept jours.
-		h.t += 8 * 24 * 60 * 60 * 1000;
-		expect(comptes.ecoutesSeptJours(id)).toBe(0);
+		comptes.supprimer(moi.id);
 
-		// Un autre compte a ses écoutes à lui.
-		comptes.noterEcoute(id + 1, '2026-11-22');
-		expect(comptes.ecoutesSeptJours(id)).toBe(0);
-		expect(comptes.ecoutesSeptJours(id + 1)).toBe(1);
+		// La ligne est partie : email et username redeviennent libres, tout le reste en cascade.
+		expect(comptes.parId(moi.id)).toBeNull();
+		expect(comptes.conflit('moi@example.com', 'moi')).toBeNull();
+		expect(base.prepare('SELECT COUNT(*) AS n FROM sessions WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
+		expect(base.prepare('SELECT COUNT(*) AS n FROM jetons_email WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
+		expect(base.prepare('SELECT COUNT(*) AS n FROM consultations WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
+
+		// L'autre compte n'est pas touché.
+		expect(await comptes.authentifier('autre@example.com', 'une phrase de passe')).not.toBeNull();
 	});
 
-	it('garde un retour par profil et par journée, le second remplaçant le premier', () => {
-		const h = { t: Date.parse('2026-11-23T10:00:00Z') };
-		const { base, comptes } = monter(() => h.t);
 
-		comptes.noterRetour('bea', '2026-11-22', 'utile');
-		comptes.noterRetour('bea', '2026-11-22', 'pas_utile'); // même journée : remplacé, pas doublé
-		comptes.noterRetour('bea', '2026-11-21', 'utile');
-		comptes.noterRetour('cle', '2026-11-22', 'utile');
-		expect(comptes.retoursSeptJours('bea')).toBe(2);
-		expect(comptes.retoursSeptJours('cle')).toBe(1);
-		expect(
-			base.prepare("SELECT avis FROM retours WHERE username = 'bea' AND journee = '2026-11-22'").get()
-		).toEqual({ avis: 'pas_utile' });
-
-		// vote_le porte la date du vote, pas la journée du digest.
-		expect(
-			base.prepare("SELECT vote_le FROM retours WHERE username = 'bea' AND journee = '2026-11-22'").get()
-		).toEqual({ vote_le: '2026-11-23' });
-
-		// Hors des sept derniers jours, le retour ne compte plus.
-		h.t += 8 * 24 * 60 * 60 * 1000;
-		expect(comptes.retoursSeptJours('bea')).toBe(0);
-	});
-
-	it('compte un retour récent sur une vieille journée par sa date de vote', () => {
-		const h = { t: Date.parse('2026-11-23T10:00:00Z') };
-		const { comptes } = monter(() => h.t);
-
-		// Un vote donné aujourd'hui sur une lettre vieille de 10 jours compte dans les 7 jours.
-		comptes.noterRetour('bea', '2026-11-13', 'utile');
-		expect(comptes.retoursSeptJours('bea')).toBe(1);
-	});
 });
 
 describe('HacheurMotDePasse', () => {

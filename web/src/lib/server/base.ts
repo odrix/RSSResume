@@ -153,7 +153,20 @@ const MIGRATIONS = [
 	// un retour récent. Les lignes d'avant la migration prennent leur journée comme date.
 	`ALTER TABLE retours ADD COLUMN vote_le TEXT;
 	UPDATE retours SET vote_le = journee WHERE vote_le IS NULL;
-	CREATE INDEX retours_vote_le ON retours (vote_le);`
+	CREATE INDEX retours_vote_le ON retours (vote_le);`,
+
+	// La désactivation par l'administrateur : la ligne du compte reste (l'unicité email/username
+	// bloque la réinscription), mais plus aucune connexion n'est possible et l'historique est
+	// vidé par `Comptes.desactiver`.
+	`ALTER TABLE comptes ADD COLUMN desactive_le TEXT;`,
+
+	// Le marqueur des migrations de données tournées à l'exécution (pas du schéma) : l'usage
+	// (consultations, écoutes, journées lues, retours) et le flag desactive_le passent dans
+	// `profils.sqlite`, via l'API, au démarrage tant que ce n'est pas fait.
+	`CREATE TABLE IF NOT EXISTS meta (
+		cle TEXT PRIMARY KEY,
+		valeur TEXT NOT NULL
+	);`
 ];
 
 /** `:memory:` pour les tests ; un chemin de fichier sinon, dont le dossier est créé. */

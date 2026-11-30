@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import pathlib
 import re
+import shutil
 
 from rssresume import newsletter, runlog
 from rssresume.liens import lien_sur
@@ -142,6 +143,17 @@ class Sorties:
 
     def dossier(self, id: str) -> pathlib.Path:
         return self.racine / id
+
+    def supprimer(self, id: str) -> None:
+        """Efface tout le dossier de sortie d'un profil : journées, audios, lettre.
+
+        Appelé à la suppression du profil, juste avant que la ligne ne parte de la base :
+        un échec (`OSError`) laisse la base inchangée, pour que la suppression puisse être
+        retentée. `id` est l'UUID du profil, validé à l'écriture, jamais un nom saisi.
+        """
+        dossier = self.dossier(id)
+        if dossier.is_dir() and not dossier.is_symlink():
+            shutil.rmtree(dossier)
 
     def journees(self, id: str, decalage: int = 0, limite: int | None = None) -> list[Journee]:
         """Les journées du profil, la plus récente d'abord. Aucune encore : liste vide.

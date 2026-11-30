@@ -6,6 +6,7 @@
  */
 
 import type { DatabaseSync } from 'node:sqlite';
+import { ErreurApi, type ClientApiResume } from './api-resume.js';
 import type { Comptes, Utilisateur } from './comptes.js';
 import type { Courrier } from './courrier.js';
 import { DUREE_MAGIC_LINK_MS, type JetonsEmail, lienMagicLink } from './jetons-email.js';
@@ -34,6 +35,7 @@ export class MagicLink {
 		private readonly jetons: JetonsEmail,
 		private readonly courrier: Courrier,
 		private readonly base: DatabaseSync,
+		private readonly api: ClientApiResume,
 		private readonly maintenant: () => number = Date.now
 	) {}
 
@@ -78,6 +80,10 @@ export class MagicLink {
 			utilisateur = await this.comptes.creer(emailNormalise, username, null);
 		}
 
+		// Un profil désactivé (flag dans le profil, côté API) ne reçoit plus de lien : la
+		// réponse reste identique à celle d'une adresse inconnue. API injoignable : idem.
+		if (await this.#estDesactive(utilisateur.username)) return { envoye: false, email: emailNormalise };
+
 		// Invalider les jetons précédents pour cette adresse
 		this.jetons.revoquerTous(utilisateur.id, 'magic-link');
 
@@ -96,15 +102,26 @@ export class MagicLink {
 		return { envoye, email: emailNormalise };
 	}
 
+	/** Vrai si le profil est désactivé côté API. L'API en panne vaut désactivé : fail closed. */
+	async #estDesactive(username: string): Promise<boolean> {
+		try {
+			return await this.api.estDesactive(username);
+		} catch {
+			return true;
+		}
+	}
+
 	/** Valide un jeton de magic-link et retourne l'utilisateur.
 	 * Le jeton est consommé seulement si la validation réussit.
 	 */
-	valider(jeton: string): Utilisateur | null {
+	async valider(jeton: string): Promise<Utilisateur | null> {
 		const lu = this.jetons.lire(jeton);
 		if (!lu || lu.objet !== 'magic-link') return null;
 
 		const utilisateur = this.comptes.parId(lu.compteId);
 		if (!utilisateur || utilisateur.email !== lu.email) return null;
+		// Un profil désactivé entre la demande et le clic : le lien ne doit plus ouvrir de session.
+		if (await this.#estDesactive(utilisateur.username)) return null;
 
 		// Consommer le jeton
 		this.jetons.consommer(jeton);

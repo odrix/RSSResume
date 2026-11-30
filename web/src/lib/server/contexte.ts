@@ -28,6 +28,7 @@ import { Inscription } from './inscription.js';
 import { JetonsEmail } from './jetons-email.js';
 import { JourneesLues } from './journees-lues.js';
 import { LimiteurTentatives } from './limiteur.js';
+import { migrerUsageVersApi } from './migration.js';
 import { MagicLink } from './magic-link.js';
 import { Reinitialisation } from './reinitialisation.js';
 import { RelaisAudio } from './relais-audio.js';
@@ -84,18 +85,23 @@ export class Contexte {
 			new LimiteurTentatives(10, 60 * MINUTE_MS)
 		);
 		this.relaisAudio = new RelaisAudio(this.api, this.comptes);
-		this.consultation = new ConsultationResumes(this.api, base);
+		this.consultation = new ConsultationResumes(this.api);
 		this.desabonnement = new Desabonnement(this.api);
 		this.retours = new Retours(this.api, this.comptes);
-		this.reinitialisation = new Reinitialisation(this.comptes, this.jetons, this.sessions, courrier);
+		this.reinitialisation = new Reinitialisation(this.comptes, this.jetons, this.sessions, courrier, this.api);
 		this.identifiants = new Identifiants(this.comptes, this.jetons, this.sessions, courrier);
-		this.magicLink = new MagicLink(this.comptes, this.jetons, courrier, base);
-		this.journeesLues = new JourneesLues(base);
+		this.magicLink = new MagicLink(this.comptes, this.jetons, courrier, base, this.api);
+		this.journeesLues = new JourneesLues(this.api);
 
 		this.sessions.purgerExpirees();
 		this.jetons.purgerExpires();
 		const purges = this.comptes.purgerNonConfirmes();
 		if (purges) console.info(`${purges} compte(s) jamais confirmé(s) supprimé(s).`);
+		// À chaque démarrage tant que ce n'est pas fait : l'usage et les désactivations
+		// passent dans `profils.sqlite`, via l'API. En panne d'API, retenté au prochain boot.
+		migrerUsageVersApi(base, this.api).catch((erreur: unknown) =>
+			console.error("Migration de l'usage vers l'API différée (elle sera retentée au prochain démarrage) :", erreur)
+		);
 		if (!RSSRESUME_API_URL || !RSSRESUME_API_TOKEN) {
 			console.warn("RSSRESUME_API_URL ou RSSRESUME_API_TOKEN manquante : l'API de résumé sera injoignable.");
 		}

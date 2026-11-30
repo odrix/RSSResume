@@ -64,7 +64,7 @@ class AnnuaireSqliteTests(Base):
         self.assertEqual(
             {"id": fiche.id, "username": "bea", "profil": "Veille", "stack": ["Traefik"],
              "email": ["b@example.com"], "prenom": "Bea", "securite": "exploitant",
-             "gabarit": None, "modifie_le": relue.modifie_le},
+             "gabarit": None, "desactive": False, "modifie_le": relue.modifie_le},
             relue.complet_json(),
         )
         self.assertEqual("Veille", self.annuaire.profil("bea").texte)
@@ -80,6 +80,50 @@ class AnnuaireSqliteTests(Base):
         self.assertEqual("exploitant", absent.document["securite"])
         self.assertEqual(Securite.DECIDEUR, self.annuaire.profil("bea").securite)
         self.assertEqual("decideur", self.annuaire.fiche("bea").complet_json()["securite"])
+
+    def test_un_profil_desactive_n_est_plus_servi_par_la_tournee(self):
+        """`desactive` dans le document exclut le profil des cibles de la tournée (ni
+        digest ni envoi), mais il reste listé ; un `--profil` explicite le sert quand même."""
+        self.annuaire.creer("bea", {"profil": "B"})
+        self.annuaire.creer("cle", {"profil": "C", "desactive": True})
+
+        self.assertEqual(["bea", "cle"], self.annuaire.usernames())
+        self.assertEqual(["bea"], self.annuaire.cibles())
+        self.assertEqual(["cle"], self.annuaire.cibles("cle"))
+        self.assertTrue(self.annuaire.fiche("cle").complet_json()["desactive"])
+        self.assertFalse(self.annuaire.fiche("bea").complet_json()["desactive"])
+
+        fiche = self.annuaire.modifier("cle", {"desactive": False})
+        self.assertEqual(["bea", "cle"], self.annuaire.cibles())
+        self.assertIs(fiche.document["desactive"], False)
+
+    def test_une_desactivation_mal_formee_est_refusee(self):
+        for valeur in ("oui", 1, [], {}):
+            with self.assertRaises(ValueError):
+                self.annuaire.creer("bea", {"profil": "B", "desactive": valeur})
+        self.assertEqual([], self.annuaire.usernames())
+
+    def test_l_usage_est_compte_par_profil_et_parte_avec_lui(self):
+        bea = self.annuaire.creer("bea", {"profil": "B"})
+        self.annuaire.creer("cle", {"profil": "C"})
+        aujourdhui = datetime.date.today().isoformat()
+        veille = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        self.annuaire.noter_consultation("bea", aujourdhui)
+        self.annuaire.noter_consultation("bea", aujourdhui)  # idempotent
+        self.annuaire.noter_ecoute("bea", aujourdhui, veille)
+        self.annuaire.noter_journee_lue("bea", veille, "pages")
+        self.annuaire.noter_journee_lue("bea", veille, "audio")  # première origine gardée
+
+        self.assertEqual([veille], self.annuaire.journees_lues("bea"))
+        usage = {u["username"]: u for u in self.annuaire.usage(7)}
+        self.assertEqual({"consultations": 1, "ecoutes": 1, "retours": 0}, {
+            cle: usage["bea"][cle] for cle in ("consultations", "ecoutes", "retours")
+        })
+
+        self.annuaire.supprimer("bea")
+        with self.assertRaises(ProfilInconnu):
+            self.annuaire.journees_lues("bea")
+        self.assertNotIn("bea", [u["username"] for u in self.annuaire.usage(7)])
 
     def test_the_names_are_sorted(self):
         for nom in ("zoe", "adrien", "bea"):
@@ -355,7 +399,7 @@ class RetoursTests(Base):
         self.assertEqual(enregistre.vote_le, self.annuaire.retour(self.fiche.id, self.JOUR).vote_le)
         self.assertIsNone(self.annuaire.retour(self.fiche.id, self.JOUR - datetime.timedelta(days=1)))
 
-    def test_the_list_is_most_recent_first_bounded_and_survives_a_deleted_profile(self):
+    def test_the_list_is_most_recent_first_bounded_and_a_deleted_profile_takes_its_votes(self):
         autre = self.annuaire.creer("cle", {"profil": "C"})
         for rang, (profil_id, horodatage) in enumerate(
             ((self.fiche.id, "2026-11-20T07:00:00+00:00"), (autre.id, "2026-11-22T07:00:00+00:00"),
@@ -368,12 +412,12 @@ class RetoursTests(Base):
 
         retours = self.annuaire.retours(10)
 
+        # Annihilation : le retour du profil supprimé part avec lui.
         self.assertEqual(
-            ["2026-11-22T07:00:00+00:00", "2026-11-21T07:00:00+00:00", "2026-11-20T07:00:00+00:00"],
+            ["2026-11-21T07:00:00+00:00", "2026-11-20T07:00:00+00:00"],
             [retour.vote_le for retour in retours],
         )
-        # Le profil a disparu, son retour reste, sans nom.
-        self.assertEqual([None, "bea", "bea"], [retour.username for retour in retours])
+        self.assertEqual(["bea", "bea"], [retour.username for retour in retours])
         self.assertEqual(2, len(self.annuaire.retours(2)))
 
     def test_the_table_is_created_on_an_existing_database(self):

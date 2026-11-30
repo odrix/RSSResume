@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientApiResume } from '#lib/server/api-resume.js';
 import type { Utilisateur } from '#lib/server/comptes.js';
 import { ConsultationResumes } from '#lib/server/consultation.js';
+import { JourneesLues } from '#lib/server/journees-lues.js';
 import { EMAIL_ADMIN, JETON, monter } from '#lib/server/outils-test.js';
 
 /* Le contexte réel lit l'environnement et ouvre la base : la route reçoit à la place celui
@@ -39,6 +40,10 @@ describe('POST /resumes/[username]/[date]/ecoute', () => {
 	let admin: Utilisateur;
 
 	function lignes() {
+	// L'usage est enregistré côté API (fausse API) : une ligne par date, première origine.
+	return (env.fausseApi.usage.get('bea')?.lues ?? []).map((l: string) => l.replace('|', ' '));
+}
+function lignesObsolete() {
 		return env.base.prepare('SELECT compte_id, date, origine FROM journees_lues').all();
 	}
 
@@ -54,17 +59,21 @@ describe('POST /resumes/[username]/[date]/ecoute', () => {
 	it('marque la journée écoutée, une seule fois même signalée deux fois', async () => {
 		const reponse = await POST(evenement(bea));
 		expect(reponse.status).toBe(204);
-		expect(env.journeesLues.lues(bea, 'bea')).toEqual(new Set([JOUR]));
+		await new Promise((r) => setImmediate(r));
+		await new Promise((r) => setImmediate(r));
+		expect(await env.journeesLues.lues(bea, 'bea')).toEqual(new Set([JOUR]));
 
 		expect((await POST(evenement(bea))).status).toBe(204);
-		expect(lignes()).toEqual([{ compte_id: bea.id, date: JOUR, origine: 'audio' }]);
+		await new Promise((r) => setImmediate(r));
+		expect(lignes()).toEqual([`${JOUR} audio`]);
 	});
 
 	it("ne compte pas l'écoute en plus d'une lecture des pages", async () => {
 		env.journeesLues.marquer(bea, 'bea', JOUR, 'pages');
 
 		expect((await POST(evenement(bea))).status).toBe(204);
-		expect(lignes()).toEqual([{ compte_id: bea.id, date: JOUR, origine: 'pages' }]);
+		await new Promise((r) => setImmediate(r));
+		expect(lignes()).toEqual([`${JOUR} pages`]);
 	});
 
 	it("rend 404 pour une journée qui n'existe pas", async () => {
@@ -83,10 +92,12 @@ describe('POST /resumes/[username]/[date]/ecoute', () => {
 			jeton: JETON,
 			fetch: () => Promise.reject(new TypeError('fetch failed'))
 		});
-		etat.env = { ...env, consultation: new ConsultationResumes(enPanne) };
+		etat.env = { ...env, consultation: new ConsultationResumes(enPanne), journeesLues: new JourneesLues(enPanne) };
 
 		expect((await POST(evenement(bea))).status).toBe(204);
-		expect(lignes()).toEqual([{ compte_id: bea.id, date: JOUR, origine: 'audio' }]);
+		// L'API en panne ne fait pas échouer la lecture : le marquage est best-effort.
+		await new Promise((r) => setImmediate(r));
+		expect(lignes()).toEqual([]);
 	});
 
 	it("refuse une date mal formée sans interroger l'API", async () => {

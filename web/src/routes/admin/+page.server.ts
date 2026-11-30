@@ -1,3 +1,5 @@
+import { fail } from '@sveltejs/kit';
+
 import { REGIMES, type ResumeProfil, type Securite } from '#lib/profil.js';
 
 import { ErreurApi, type CoutsProfil, type Retour } from '#lib/server/api-resume.js';
@@ -6,7 +8,7 @@ import { contexte } from '#lib/server/contexte.js';
 
 import { exigerAdmin } from '#lib/server/garde.js';
 
-import type { PageServerLoad } from './$types';
+import type { Actions, PageServerLoad } from './$types';
 
 type Onglet = 'profils' | 'stats' | 'retours';
 
@@ -46,6 +48,9 @@ interface LigneAdmin {
 	couts30j: CoutsProfil['couts_30j'] | null;
 	/** Faux pour un compte dont l'adresse attend sa confirmation (purgé après sept jours). */
 	confirme: boolean;
+	/** Vrai quand le profil est désactivé (flag dans le document du profil, côté API) :
+	 * plus de connexion, plus de digest ni d'envoi. */
+	desactive: boolean;
 }
 
 /** Une part d'un camembert ou d'une barre : un libellé et le nombre de personnes. */
@@ -97,7 +102,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		journees30j: 0,
 		couts7j: null,
 		couts30j: null,
-		confirme: true
+		confirme: true,
+		desactive: false
 	});
 
 	for (const profil of profils) {
@@ -109,16 +115,25 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		ligne.admin = compte.admin;
 		ligne.inscritLe = compte.creeLe;
 		ligne.derniereConnexionLe = compte.derniereConnexionLe;
-		ligne.consultations7j = ctx.comptes.consultationsSeptJours(compte.id);
-		ligne.ecoutes7j = ctx.comptes.ecoutesSeptJours(compte.id);
 		ligne.confirme = compte.confirme;
 		lignes.set(compte.username, ligne);
 	}
 
-	// Les retours sont gardés au nom du profil, pas du compte : un destinataire de la lettre
-	// vote sans compte, et la ligne d'un profil sans compte les montre quand même.
+	// L'usage (consultations, écoutes, retours) vit dans `profils.sqlite`, agrégé par l'API.
+	// Les retours sont au nom du profil, pas du compte : un destinataire de la lettre vote
+	// sans compte, et la ligne d'un profil sans compte les montre quand même.
+	let usage: { username: string; consultations: number; ecoutes: number; retours: number }[] = [];
+	try {
+		usage = await ctx.api.lireUsage(7);
+	} catch (cause) {
+		if (!(cause instanceof ErreurApi)) throw cause;
+	}
+	const usageParNom = new Map(usage.map((u) => [u.username, u]));
 	for (const ligne of lignes.values()) {
-		ligne.retours7j = ctx.comptes.retoursSeptJours(ligne.username);
+		const u = usageParNom.get(ligne.username);
+		ligne.consultations7j = u?.consultations ?? 0;
+		ligne.ecoutes7j = u?.ecoutes ?? 0;
+		ligne.retours7j = u?.retours ?? 0;
 	}
 
 	// Après `exigerAdmin`, et jamais avant : la liste ne part de l'API que pour qui a le droit
@@ -156,6 +171,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			})
 		]);
 		if (detail) {
+			ligne.desactive = detail.desactive ?? false;
 			ligne.securite = detail.securite;
 			ligne.categoriesLibelles = detail.categories ?? null;
 			// Le dernier gabarit appliqué est porté par le profil lui-même : plus besoin de
@@ -216,4 +232,81 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		retours,
 		erreurRetours
 	};
+};
+
+export const actions: Actions = {
+	/** Désactive un compte (soft delete) : plus de connexion, sessions et jetons supprimés,
+	 * mais la ligne et l'historique restent — le compte peut être réactivé. */
+	desactiver: async ({ request, locals, url }) => {
+		const admin = exigerAdmin(locals.utilisateur, url);
+		const ctx = contexte();
+		const username = String((await request.formData()).get('username') ?? '');
+		const compte = ctx.comptes.parUsername(username);
+		if (!compte) return fail(404, { message: `Aucun compte pour ${username}.` });
+		if (compte.admin) return fail(403, { message: 'Un compte administrateur ne peut pas être désactivé.' });
+		if (compte.username === admin.username) {
+			return fail(403, { message: 'Vous ne pouvez pas désactiver votre propre compte.' });
+		}
+		// Le flag part dans le profil (la tournée ne servira plus le digest) ; les sessions
+		// et jetons partent ici, en local : la déconnexion est immédiate.
+		await ctx.api.definirDesactive(username, true);
+		ctx.comptes.revoquerAcces(compte.id);
+		return { desactive: username };
+	},
+
+	/** Réactive un compte désactivé. */
+	reactiver: async ({ request, locals, url }) => {
+		exigerAdmin(locals.utilisateur, url);
+		const ctx = contexte();
+		const username = String((await request.formData()).get('username') ?? '');
+		const compte = ctx.comptes.parUsername(username);
+		if (!compte) return fail(404, { message: `Aucun compte pour ${username}.` });
+		let desactive = false;
+		try {
+			desactive = await ctx.api.estDesactive(username);
+		} catch (cause) {
+			if (!(cause instanceof ErreurApi)) throw cause;
+		}
+		if (!desactive) return fail(409, { message: `${username} n'est pas désactivé.` });
+		await ctx.api.definirDesactive(username, false);
+		return { reactive: username };
+	},
+
+	/** Annihile un compte et tout ce qui va avec : profil et fichiers de sortie côté API
+	 * (c'est l'API qui efface le répertoire de sortie juste avant la ligne en base), puis
+	 * la ligne du compte et ses données associées (sessions, jetons, historique, retours).
+	 * En cas d'erreur, rien de plus n'est fait. Ni un administrateur, ni soi-même. */
+	supprimer: async ({ request, locals, url }) => {
+		const admin = exigerAdmin(locals.utilisateur, url);
+		const ctx = contexte();
+
+		const donnees = await request.formData();
+		const username = String(donnees.get('username') ?? '');
+
+		const compte = ctx.comptes.parUsername(username);
+		if (compte?.admin) return fail(403, { message: 'Un compte administrateur ne peut pas être supprimé.' });
+		if (compte && compte.username === admin.username) {
+			return fail(403, { message: 'Vous ne pouvez pas supprimer votre propre compte.' });
+		}
+
+		// Le profil d'abord : l'API efface ses fichiers de sortie puis sa ligne en base.
+		// Un profil absent (404) n'est pas une erreur : le compte peut exister sans profil.
+		// Toute autre erreur : rien de plus, le compte est intact et l'action retentable.
+		let profilSupprime = true;
+		try {
+			await ctx.api.supprimerProfil(username);
+		} catch (cause) {
+			if (!(cause instanceof ErreurApi)) throw cause;
+			if (!cause.introuvable) {
+				return fail(502, { message: `Le profil n'a pas pu être supprimé côté API : ${cause.message}` });
+			}
+			profilSupprime = false;
+		}
+
+		if (!compte && !profilSupprime) {
+			return fail(404, { message: `Ni compte ni profil pour ${username}.` });
+		}
+		if (compte) ctx.comptes.supprimer(compte.id);
+		return { supprime: username };
+	}
 };

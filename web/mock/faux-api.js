@@ -11,7 +11,7 @@ const MOTIF_USERNAME = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 /**
  * @typedef {string | { nom: string, alias?: string[] }} ComposantStack
  * @typedef {{ slug: string, libelle: string, description: string }} AxeStocke
- * @typedef {{ id: string, username: string, profil: string, stack: ComposantStack[], email: string[], prenom: string, securite: 'exploitant' | 'decideur' | 'curieux', axes?: AxeStocke[], categories?: string[], gabarit: { metier: string, libelle: string } | null, modifie_le: string }} ProfilStocke
+ * @typedef {{ id: string, username: string, profil: string, stack: ComposantStack[], email: string[], prenom: string, securite: 'exploitant' | 'decideur' | 'curieux', axes?: AxeStocke[], categories?: string[], gabarit: { metier: string, libelle: string } | null, desactive: boolean, modifie_le: string }} ProfilStocke
  * @typedef {{ metier: string, libelle: string, profil: string, stack: ComposantStack[], securite: 'exploitant' | 'decideur' | 'curieux', axes: AxeStocke[], categories: string[] }} GabaritStocke
  * @typedef {{ titre: string, source: string, url: string | null }} LienStocke
  * @typedef {{ categorie: string, racontee: boolean, resume: string, audio: string | null, ecoute: string | null, articles: LienStocke[], a_surveiller: LienStocke[] }} CategorieStockee
@@ -138,6 +138,9 @@ const erreur = (statut, message, champ = null) => json(statut, champ ? { erreur:
 export class FausseApi {
 	/** @type {Map<string, ProfilStocke>} */
 	profils = new Map();
+
+	/** L'usage enregistré par le site : consultations, écoutes, journées lues, retours. */
+	usage = new Map();
 	/** @type {Map<string, JourneeStockee[]>} */
 	journees = new Map();
 	/** Les requêtes reçues, pour que les tests vérifient ce qui est parti. @type {Request[]} */
@@ -208,6 +211,18 @@ export class FausseApi {
 			if (requete.method !== 'POST') return erreur(405, 'méthode non prise en charge');
 			return this.#voterParLien(await lireJson(requete), lecture);
 		}
+		if (morceaux[0] === 'api' && morceaux[1] === 'v1' && morceaux[2] === 'usage') {
+			if (requete.method !== 'GET') return erreur(405, 'méthode non prise en charge');
+			const jours = Number(new URL(requete.url).searchParams.get('jours') ?? '7');
+			if (!Number.isInteger(jours) || jours < 1 || jours > 365) return erreur(422, '« jours » vaut entre 1 et 365.');
+			const limite = new Date(Date.now() - (jours - 1) * 86_400_000).toISOString().slice(0, 10);
+			return json(200, [...this.profils.values()].map((profil) => ({
+				username: profil.username,
+				consultations: (this.usage.get(profil.username)?.consultations ?? []).filter((/** @type {string} */ j) => j >= limite).length,
+				ecoutes: (this.usage.get(profil.username)?.ecoutes ?? []).filter((/** @type {string} */ j) => j.split('|')[0] >= limite).length,
+				retours: (this.usage.get(profil.username)?.retours ?? []).filter((/** @type {string} */ j) => j.split('|')[0] >= limite).length
+			})));
+		}
 		if (morceaux[0] !== 'api' || morceaux[1] !== 'v1' || morceaux[2] !== 'profils') {
 			return erreur(404, 'route inconnue');
 		}
@@ -225,8 +240,33 @@ export class FausseApi {
 			if (methode === 'DELETE') {
 				this.profils.delete(username);
 				this.journees.delete(username);
+				this.usage.delete(username);
 				return json(204);
 			}
+		} else if (sous === 'consultations' && date === undefined) {
+			if (!this.profils.has(username)) return erreur(404, `profil inconnu : ${username}`);
+			if (requete.method !== 'POST') return erreur(405, 'méthode non prise en charge');
+			const corps = await lireJson(requete);
+			if (typeof corps?.jour !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(corps.jour)) return erreur(422, '« jour » est une date AAAA-MM-JJ.');
+			this.#noterUsage(username, 'consultations', corps.jour);
+			return json(200, { username, jour: corps.jour });
+		} else if (sous === 'ecoutes' && date === undefined) {
+			if (!this.profils.has(username)) return erreur(404, `profil inconnu : ${username}`);
+			if (requete.method !== 'POST') return erreur(405, 'méthode non prise en charge');
+			const corps = await lireJson(requete);
+			if (typeof corps?.jour !== 'string' || typeof corps?.journee !== 'string') return erreur(422, '« jour » et « journee » sont des dates.');
+			this.#noterUsage(username, 'ecoutes', `${corps.jour}|${corps.journee}`);
+			return json(200, { username });
+		} else if (sous === 'journees_lues' && date === undefined) {
+			if (!this.profils.has(username)) return erreur(404, `profil inconnu : ${username}`);
+			if (requete.method === 'GET') {
+				return json(200, { dates: [...new Set((this.usage.get(username)?.lues ?? []).map((/** @type {string} */ l) => l.split('|')[0]))] });
+			}
+			if (requete.method !== 'POST') return erreur(405, 'méthode non prise en charge');
+			const corps = await lireJson(requete);
+			if (typeof corps?.date !== 'string' || !['pages', 'audio'].includes(corps?.origine)) return erreur(422, '« date » et « origine » (pages|audio).');
+			this.#noterUsage(username, 'lues', `${corps.date}|${corps.origine}`);
+			return json(200, { username });
 		} else if (sous === 'categories' && date === undefined) {
 			// Comme l'API : le profil n'a pas à exister, seul le nom doit être valide.
 			if (!MOTIF_USERNAME.test(username)) return erreur(404, `profil inconnu : ${username}`);
@@ -369,6 +409,7 @@ export class FausseApi {
 	/** Les règles de `Retour.saisi`, puis le remplacement du vote de la journée.
 	 * @param {string} username @param {string} jour @param {any} corps */
 	#enregistrerRetour(username, jour, corps) {
+		this.#noterUsage(username, 'retours', `${new Date().toISOString().slice(0, 10)}|${jour}`);
 		const avis = corps?.avis;
 		if (avis !== 'utile' && avis !== 'pas_utile') {
 			return erreur(422, 'avis : « utile » ou « pas_utile » est attendu.', 'avis');
@@ -429,6 +470,7 @@ export class FausseApi {
 			securite: corps.securite ?? 'exploitant',
 			...reglages(corps),
 			gabarit: corps.gabarit ?? null,
+			desactive: corps.desactive ?? false,
 			modifie_le: new Date().toISOString()
 		};
 		this.profils.set(profil.username, profil);
@@ -448,6 +490,7 @@ export class FausseApi {
 			prenom: '',
 			securite: 'exploitant',
 			gabarit: null,
+			desactive: false,
 			modifie_le: new Date().toISOString()
 		};
 		this.profils.set(username, profil);
@@ -464,9 +507,25 @@ export class FausseApi {
 		}
 	}
 
+	/**
+	 * @param {string} username @param {'consultations'|'ecoutes'|'retours'|'lues'} sorte @param {string} cle
+	 */
+	#noterUsage(username, sorte, cle) {
+		const u = this.usage.get(username) ?? { consultations: [], ecoutes: [], retours: [], lues: [] };
+		if (sorte === 'consultations') { if (!u.consultations.includes(cle)) u.consultations.push(cle); }
+		else if (sorte === 'ecoutes') { if (!u.ecoutes.includes(cle)) u.ecoutes.push(cle); }
+		// Une journée lue ne compte qu'une fois : la première origine reste.
+		else if (sorte === 'lues') { if (!u.lues.some((/** @type {string} */ l) => l.split('|')[0] === cle.split('|')[0])) u.lues.push(cle); }
+		// Un vote par journée : la clé est la journée, pas la date du vote.
+		else if (sorte === 'retours') { if (!u.retours.some((/** @type {string} */ r) => r.split('|')[1] === cle.split('|')[1])) u.retours.push(cle); }
+		this.usage.set(username, u);
+	}
+
 	/** @param {ProfilStocke} profil @param {any} corps */
 	#modifier(profil, corps) {
-		const invalide = this.#valider(corps, profil.username);
+		// Comme l'API, la validation porte sur le document fusionné : un PUT partiel
+		// (ex. {"desactive": true}) n'a pas à repreuver le texte du profil stocké.
+		const invalide = this.#valider({ ...profil, ...corps }, profil.username);
 		if (invalide) return erreur(422, invalide.message, invalide.champ);
 		// Fusion, comme l'API : une clé absente du corps garde sa valeur stockée, un
 		// `null` ou une liste vide la remet au défaut, ôtée du profil. Le site n'envoie
@@ -479,17 +538,15 @@ export class FausseApi {
 		};
 		applique('axes');
 		applique('categories');
-		// Le gabarit fusionne comme les autres clés du format : absent il garde sa valeur,
-		// `null` le remet à « aucun ».
+		// Le gabarit et la désactivation fusionnent comme les autres clés du format :
+		// absents du corps, ils gardent leur valeur stockée.
 		if (corps.gabarit !== undefined) profil.gabarit = corps.gabarit;
-		Object.assign(profil, {
-			profil: corps.profil,
-			stack: corps.stack ?? [],
-			email: corps.email ?? [],
-			prenom: corps.prenom ?? '',
-			securite: corps.securite ?? 'exploitant',
-			modifie_le: new Date().toISOString()
-		});
+		if (corps.desactive !== undefined) profil.desactive = corps.desactive;
+		// Fusion : une clé absente du corps garde sa valeur stockée.
+		for (const cle of /** @type {const} */ (['profil', 'stack', 'email', 'prenom', 'securite'])) {
+			if (corps[cle] !== undefined) profil[cle] = corps[cle];
+		}
+		profil.modifie_le = new Date().toISOString();
 		return json(200, profil);
 	}
 
