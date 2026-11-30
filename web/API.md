@@ -65,11 +65,12 @@ Le document de la personne, au format de `rssresume/profil.py` :
 | `flux_exclus` | liste de titres de flux FreshRSS            | ni notés ni résumés, marqués lus quand même ; titre exact, casse et accents ignorés ; absente de la réponse quand vide ; entrée vide ou doublon → `422` |
 | `axes`   | liste de `{"slug", "libelle", "description"}`  | facultatif ; absent ou `[]` = les rubriques par défaut ; 3 à 6 axes, slug `^[a-z][a-z0-9-]{1,23}$` |
 | `categories` | liste de noms de catégories                 | facultatif ; absent ou `[]` = tout ce que le catalogue autorise, futures comprises ; une catégorie inconnue ou privée d'autrui → `422` (`champ: "categories"`) ; en `PUT`, absent = l'abonnement stocké est gardé (fusion), un `null` explicite remet à « tout » ; seules les catégories **ajoutées** sont vérifiées, celles déjà suivies passent même retirées du catalogue depuis (la tournée les refiltre) |
+| `gabarit` | `{"metier", "libelle"}`                     | facultatif ; dernier gabarit appliqué pour construire le profil, nom purement informatif (l'administration s'en sert pour la « répartition par profils choisis ») ; en sortie toujours présent, `null` quand le profil n'en porte pas ; objet mal formé → `422` (`champ: "gabarit"`) ; en `PUT`, absent = la valeur stockée est gardée, un `null` explicite la retire |
 
 
 En sortie, `email` est toujours une liste et `prenom` toujours une chaîne, même si le
 document stocké avait une adresse seule ou pas de prénom. `axes` et `categories` n'y
-figurent que si le profil les déclare.
+figurent que si le profil les déclare, `gabarit` y figure toujours (`null` sinon).
 
 Le site les recopie d'un gabarit à la confirmation du compte, et « Mon profil » les édite :
 des cases pour les catégories proposées (voir `GET …/categories`), six lignes libellé +
@@ -107,7 +108,7 @@ absent et liste vide y valent tous deux le défaut.
 
 ### `GET /api/v1/profils/{username}`
 
-- `200` → `{"id", "username", "profil", "stack", "email", "prenom", "securite", "modifie_le"}`,
+- `200` → `{"id", "username", "profil", "stack", "email", "prenom", "securite", "gabarit", "modifie_le"}`,
   plus `axes` et `categories` quand le profil les déclare
 - `404`
 

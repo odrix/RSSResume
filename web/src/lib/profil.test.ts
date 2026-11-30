@@ -6,6 +6,7 @@ import {
 	depuisLignes,
 	depuisLignesAxes,
 	erreurSaisieProfil,
+	gabaritOfficiel,
 	lireFormulaireProfil,
 	neSuitQueDesAlertes,
 	PROFIL_PAR_DEFAUT,
@@ -66,6 +67,15 @@ describe('catégories et axes du formulaire de profil', () => {
 		expect(saisie).not.toHaveProperty('categories');
 	});
 
+	it('relit le gabarit d’où part le formulaire, et sinon ne le touche pas', () => {
+		const donnees = formulaireComplet(['Tech'], []);
+		donnees.set('gabarit_metier', 'rssi');
+		donnees.set('gabarit_libelle', 'RSSI');
+		expect(lireFormulaireProfil(donnees).gabarit).toEqual({ metier: 'rssi', libelle: 'RSSI' });
+		// Sans les champs cachés, `undefined` : l'enregistrement garde celui du profil.
+		expect(lireFormulaireProfil(formulaireComplet(['Tech'], []))).not.toHaveProperty('gabarit');
+	});
+
 	it('tout coché : la clé est retirée, pour suivre aussi les catégories futures', () => {
 		const saisie = lireFormulaireProfil(formulaireComplet(['Tech', 'Cybersécurité', 'Veille concurrentielle'], []));
 		expect(saisie.categories).toBeNull();
@@ -111,6 +121,16 @@ describe('catégories et axes du formulaire de profil', () => {
 		expect(lignes[5]).toEqual({ slug: '', libelle: '', description: '' });
 	});
 
+	it('ne retient du gabarit que le libellé de la liste officielle', () => {
+		expect(gabaritOfficiel(GABARITS_DEMO, 'rssi')).toEqual({
+			metier: 'rssi',
+			libelle: GABARITS_DEMO.find((g) => g.metier === 'rssi')!.libelle
+		});
+		// Un métier qui n'est plus proposé ne passe pas : ce serait un libellé hors catalogue.
+		expect(gabaritOfficiel(GABARITS_DEMO, 'inconnu')).toBeNull();
+		expect(gabaritOfficiel([], 'rssi')).toBeNull();
+	});
+
 	it('repartir d’un gabarit remplace texte, régime, axes et catégories, et garde le reste', () => {
 		const rssi = GABARITS_DEMO.find((gabarit) => gabarit.metier === 'rssi')!;
 		expect(depuisGabarit(ACTUEL, rssi, proposees(...rssi.categories, 'Tech'))).toEqual({
@@ -120,7 +140,8 @@ describe('catégories et axes du formulaire de profil', () => {
 			prenom: 'Camille',
 			securite: rssi.securite,
 			axes: rssi.axes,
-			categories: rssi.categories
+			categories: rssi.categories,
+			gabarit: { metier: rssi.metier, libelle: rssi.libelle }
 		});
 		expect(depuisGabarit(null, rssi, null)).toMatchObject({ stack: [], email: [], prenom: '', profil: rssi.profil });
 	});

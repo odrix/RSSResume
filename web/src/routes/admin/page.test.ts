@@ -156,7 +156,8 @@ describe('/admin, les lignes et les stats', () => {
 			email: ['bea@example.com'],
 			prenom: 'Béa',
 			securite: 'decideur',
-			categories: ['Cybersécurité', 'Tech generaliste']
+			categories: ['Cybersécurité', 'Tech generaliste'],
+			gabarit: { metier: GABARITS_DEMO[0].metier, libelle: GABARITS_DEMO[0].libelle }
 		});
 		await env.api.creerProfil('cle', {
 			profil: 'Un texte écrit à la main.',
@@ -175,7 +176,7 @@ describe('/admin, les lignes et les stats', () => {
 		}
 
 		const data = (await load(evenement(admin))) as {
-			lignes: { username: string; journees7j: number; journees30j: number; profilChoisi: string; securite: string; categoriesLibelles: string[] }[];
+			lignes: { username: string; journees7j: number; journees30j: number; profilChoisi: string | null; securite: string; categoriesLibelles: string[] }[];
 		};
 		const bea = data.lignes.find((ligne) => ligne.username === 'bea')!;
 		expect(bea.journees7j).toBe(2);
@@ -184,8 +185,14 @@ describe('/admin, les lignes et les stats', () => {
 		expect(bea.securite).toBe('decideur');
 		expect(bea.categoriesLibelles).toEqual(['Cybersécurité', 'Tech generaliste']);
 
+		// Texte retouché après le gabarit : le profil garde le nom du gabarit choisi.
+		await env.api.modifierProfil('bea', { profil: 'Texte réécrit à la main.', stack: [], email: [], prenom: '', securite: 'decideur' });
+		const relu = (await load(evenement(admin))) as typeof data;
+		expect(relu.lignes.find((ligne) => ligne.username === 'bea')!.profilChoisi).toBe('CTO, direction technique');
+
 		const cle = data.lignes.find((ligne) => ligne.username === 'cle')!;
-		expect(cle.profilChoisi).toBe('Personnalisé');
+		// Pas de gabarit porté par le profil : « N/A », même si le texte colle à un gabarit.
+		expect(cle.profilChoisi).toBeNull();
 		expect(cle.journees7j).toBe(0);
 	});
 
@@ -266,7 +273,7 @@ describe('/admin, les lignes et les stats', () => {
 
 		expect(data.repartitionProfils).toEqual([
 			{ libelle: 'CTO, direction technique', nombre: 1 },
-			{ libelle: 'Personnalisé', nombre: 1 }
+			{ libelle: 'N/A', nombre: 1 }
 		]);
 		expect(data.repartitionSecurite).toEqual([
 			{ libelle: 'curieux', nombre: 1 },

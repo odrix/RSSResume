@@ -9,9 +9,9 @@
  */
 
 import type { Passage } from '#lib/journee.js';
-import { cleCategorie, PROFIL_PAR_DEFAUT, type Gabarit, type ProfilSaisi } from '#lib/profil.js';
+import { cleCategorie, gabaritOfficiel, PROFIL_PAR_DEFAUT, type Gabarit, type GabaritChoisi, type ProfilSaisi } from '#lib/profil.js';
 import { ErreurApi, type ClientApiResume } from './api-resume.js';
-import { CompteExistant, type Brouillon, type Comptes, type Utilisateur } from './comptes.js';
+import { CompteExistant, type Brouillon, type Comptes, type ReglagesGabarit, type Utilisateur } from './comptes.js';
 import type { Courrier, Inscrit } from './courrier.js';
 import {
 	ErreurConfirmation,
@@ -143,7 +143,10 @@ export class Inscription {
 			// L'adresse du compte vient d'être prouvée : c'est le premier destinataire.
 			email: [compte.email],
 			prenom: brouillon.prenom,
-			securite: gabarit?.securite ?? 'exploitant'
+			securite: gabarit?.securite ?? 'exploitant',
+			// Le gabarit choisi est porté par le profil, avec le libellé de la liste
+			// officielle à la confirmation : un gabarit disparu entre-temps vaut « N/A ».
+			gabarit: await this.#gabaritOfficiel(gabarit)
 		};
 		if (gabarit) {
 			// Sans gabarit, les clés restent absentes : axes par défaut et tout le catalogue.
@@ -195,6 +198,20 @@ export class Inscription {
 			await this.#souhaiterBienvenue(inscrit, brouillon, origine);
 		}
 		return this.comptes.parId(compte.id)!;
+	}
+
+	/** Le gabarit du brouillon, nommé comme dans la liste officielle des gabarits : le
+	 * libellé enregistré est celui du catalogue, pour que l'administration n'affiche que
+	 * des libellés officiels. Gabarit disparu du catalogue entre-temps, ou liste
+	 * injoignable : `null`, le profil s'affichera « N/A ». */
+	async #gabaritOfficiel(gabarit: ReglagesGabarit | null): Promise<GabaritChoisi | null> {
+		if (!gabarit) return null;
+		try {
+			return gabaritOfficiel(await this.api.listerGabarits(), gabarit.metier);
+		} catch (cause) {
+			if (!(cause instanceof ErreurApi)) throw cause;
+			return null;
+		}
 	}
 
 	/** Le gabarit choisi, ou `null` pour « Autre ». Lu de l'API à l'inscription même, pour

@@ -141,6 +141,12 @@
 <!-- L'action est explicite : sans elle, le POST garderait `?gabarit=` dans l'adresse, et la
      page rechargée après l'enregistrement ré-appliquerait le gabarit. -->
 <form method="POST" action="/profil" class="formulaire large carte">
+	{#if data.gabaritApplique}
+		<!-- Le gabarit d'où part le formulaire est porté par la saisie : l'enregistrement
+		     le garde dans le profil, pour que l'administration le nomme. -->
+		<input type="hidden" name="gabarit_metier" value={data.gabaritApplique.metier} />
+		<input type="hidden" name="gabarit_libelle" value={data.gabaritApplique.libelle} />
+	{/if}
 	<label>
 		Prénom <span class="aide">(facultatif, la salutation de l'audio)</span>
 		<input

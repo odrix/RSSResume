@@ -106,6 +106,11 @@ CLE_SECURITE = "securite"
 CLE_CATEGORIES = "categories"
 #: Les flux dont les articles ne sont ni notés ni résumés, nommés par leur titre FreshRSS.
 CLE_FLUX_EXCLUS = "flux_exclus"
+#: Le gabarit dont le profil a été construit en dernier, nommé par son `metier` et son
+#: `libelle`. Purement informatif : la tournée ne le lit pas, seule l'administration s'en
+#: sert pour dire de quel gabarit vient un profil. Absent quand aucun gabarit n'a été
+#: choisi (« Autre » à l'inscription, ou profil écrit à la main).
+CLE_GABARIT = "gabarit"
 
 
 class ChampInvalide(ValueError):
@@ -415,6 +420,7 @@ def profil_depuis_dict(
             categories = catalogue.abonnement(categories, username, origine, acquises)
         except ValueError as exc:
             raise ChampInvalide(CLE_CATEGORIES, str(exc)) from exc
+    _gabarit(document.get(CLE_GABARIT), origine)
     return Profil(
         texte.strip(),
         stack,
@@ -464,6 +470,30 @@ def _document(contenu: str, origine: str) -> Profil:
     except json.JSONDecodeError as exc:
         raise ValueError(f"{origine} : JSON invalide : {exc}") from exc
     return profil_depuis_dict(parsed, origine)
+
+
+def _gabarit(valeur: object, origine: str) -> None:
+    """Valide la clé « gabarit » sans la retenir : le `Profil` ne la porte pas, elle ne sert
+    qu'à l'administration.
+
+    Un objet à deux textes non vides, `metier` et `libelle` : c'est ce que le site écrit
+    quand une personne applique un gabarit. Toute autre forme est refusée à l'écriture,
+    pour qu'un document relu à la main ne mente pas à l'administration.
+    """
+    if valeur is None:
+        return
+    if (
+        not isinstance(valeur, dict)
+        or not isinstance(valeur.get("metier"), str)
+        or not valeur["metier"].strip()
+        or not isinstance(valeur.get("libelle"), str)
+        or not valeur["libelle"].strip()
+    ):
+        raise ChampInvalide(
+            CLE_GABARIT,
+            f"{origine} : « {CLE_GABARIT} » est un objet à deux textes non vides, "
+            "« metier » et « libelle », ou absent.",
+        )
 
 
 def _prenom(valeur: object, origine: str) -> str:

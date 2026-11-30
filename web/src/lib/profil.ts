@@ -84,7 +84,7 @@ export interface CategoriesProposees {
 }
 
 /** Un profil de départ proposé à l'inscription, tel que `GET /api/v1/gabarits` le rend.
- * `metier` n'identifie que le gabarit : il n'est jamais envoyé avec un profil. */
+ */
 export interface Gabarit {
 	metier: string;
 	libelle: string;
@@ -93,6 +93,23 @@ export interface Gabarit {
 	securite: Securite;
 	axes: Axe[];
 	categories: string[];
+}
+
+/** Le gabarit dont un profil a été construit en dernier, tel que le profil le porte :
+ * de quoi nommer le profil dans l'administration sans comparer les textes. */
+
+export interface GabaritChoisi {
+	metier: string;
+	libelle: string;
+}
+
+/** Le gabarit officiel correspondant à un `metier`, avec le libellé de la liste officielle :
+ * ce qui sera stocké dans le profil, pour que l'administration n'affiche que des libellés
+ * du catalogue (ou « N/A »). `null` quand le métier n'est plus proposé. */
+
+export function gabaritOfficiel(gabarits: Gabarit[], metier: string): GabaritChoisi | null {
+	const trouve = gabarits.find((gabarit) => gabarit.metier === metier);
+	return trouve ? { metier: trouve.metier, libelle: trouve.libelle } : null;
 }
 
 /** Ce que l'API rend d'un profil, intégralement. */
@@ -110,6 +127,9 @@ export interface Profil {
 	 * et tout le catalogue des catégories. */
 	axes?: Axe[];
 	categories?: string[];
+	/** Dernier gabarit appliqué pour construire le profil ; `null` quand il n'y en a pas
+	 * (inscription « Autre », profil écrit à la main). L'administration affiche « N/A ». */
+	gabarit?: GabaritChoisi | null;
 	modifie_le: string;
 }
 
@@ -136,6 +156,10 @@ export interface ProfilSaisi {
 	 * actuelle. `null` : tout est coché, la clé est retirée, le profil suit alors tout le
 	 * catalogue, y compris les catégories ajoutées plus tard. Une liste : celles cochées. */
 	categories?: string[] | null;
+	/** `undefined` : le formulaire ne partait pas d'un gabarit, l'enregistrement garde
+	 * celui du profil. Un objet : le gabarit appliqué ce coup-ci. `null` : retirer le
+	 * gabarit (la saisie vient d'ailleurs). */
+	gabarit?: GabaritChoisi | null;
 }
 
 /** Une ligne de l'éditeur de stack : deux champs texte, quel que soit le composant. */
@@ -313,7 +337,10 @@ export function depuisGabarit(
 		prenom: profil?.prenom ?? '',
 		securite: gabarit.securite,
 		axes: gabarit.axes,
-		categories
+		categories,
+		// Le gabarit appliqué est porté par la saisie : l'enregistrement le garde dans le
+		// profil, pour que l'administration le nomme sans comparer les textes.
+		gabarit: { metier: gabarit.metier, libelle: gabarit.libelle }
 	};
 }
 
@@ -372,6 +399,13 @@ export function lireFormulaireProfil(donnees: FormData): ProfilSaisi {
 		const proposees = donnees.getAll('categories_proposees').map(String);
 		const toutes = proposees.length > 0 && proposees.every((libelle) => cochees.includes(libelle));
 		saisie.categories = toutes ? null : cochees;
+	}
+	// Le formulaire ne porte le gabarit que quand il est parti de l'une (champs cachés) :
+	// sans eux, `undefined`, et l'enregistrement garde celui du profil.
+	if (donnees.has('gabarit_metier')) {
+		const metier = String(donnees.get('gabarit_metier') ?? '').trim();
+		const libelle = String(donnees.get('gabarit_libelle') ?? '').trim();
+		if (metier && libelle) saisie.gabarit = { metier, libelle };
 	}
 	return saisie;
 }
