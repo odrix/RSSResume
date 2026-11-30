@@ -1,6 +1,3 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import { isHttpError, isRedirect } from '@sveltejs/kit';
 import { render } from 'svelte/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -312,14 +309,11 @@ describe('/admin, la suppression d’un compte', () => {
 		etat.env = env;
 	});
 
-	it('désactive le compte, supprime le profil côté API et le répertoire de sortie', async () => {
+	it('désactive le compte et supprime le profil côté API (qui efface aussi les fichiers de sortie)', async () => {
 		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
 		const bea = await env.creerConfirme('bea@example.com', 'bea');
 		env.sessions.ouvrir(bea.id);
 		env.comptes.noterRetour('bea', '2026-11-22', 'utile');
-		const sortie = join(env.dossierSortie, 'bea');
-		mkdirSync(sortie, { recursive: true });
-		writeFileSync(join(sortie, 'journee.mp3'), 'audio');
 
 		const resultat = (await actions.supprimer(evenementSuppression(admin, 'bea'))) as { supprime: string };
 
@@ -330,14 +324,17 @@ describe('/admin, la suppression d’un compte', () => {
 		expect(env.base.prepare('SELECT COUNT(*) AS n FROM sessions').get()).toEqual({ n: 0 });
 		// L'historique est vidé.
 		expect(env.comptes.retoursSeptJours('bea')).toBe(0);
-		// Le profil est parti côté API.
+		// Le profil est parti côté API (DELETE /profils/{username}, qui efface les sorties).
 		expect((await env.api.listerProfils()).map((p) => p.username)).not.toContain('bea');
-		// Le répertoire de sortie est supprimé.
-		expect(existsSync(sortie)).toBe(false);
-		// La ligne porte l'indicateur « désactivé ».
+		expect(
+			env.fausseApi.requetes.some((r) => r.method === 'DELETE' && new URL(r.url).pathname === '/api/v1/profils/bea')
+		).toBe(true);
+		// La ligne porte l'indicateur « désactivé », et le bouton reste tant que le compte existe.
 		const data = (await load(evenement(admin))) as { lignes: { username: string; desactive: boolean }[] };
 		expect(data.lignes.find((l) => l.username === 'bea')?.desactive).toBe(true);
-		expect(rendre(data)).toContain('désactivé');
+		const html = rendre(data);
+		expect(html).toContain('désactivé');
+		expect(html).toContain('?/supprimer');
 	});
 
 	it('refuse de supprimer un administrateur, et soi-même', async () => {

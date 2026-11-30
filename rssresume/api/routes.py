@@ -382,10 +382,15 @@ class RouteProfil(Route):
         requete.repondre_json(200, fiche.complet_json())
 
     def delete(self, requete, username):
-        """Retire le profil de la base. Ses journées restent sur le disque : effacer des
-        audios est irréversible, et une suppression par erreur se recrée avec le même id
-        par l'import."""
-        self.fiche(username)
+        """Retire le profil de la base, et ses sorties du disque juste avant : un profil
+        supprimé ne génère plus rien, ses journées et audios n'ont plus de raison d'être.
+        Si l'effacement des fichiers échoue, la ligne reste en base et la suppression est
+        retentable."""
+        fiche = self.fiche(username)
+        try:
+            self.sorties.supprimer(fiche.id)
+        except OSError as exc:
+            raise ErreurApi(500, f"Les sorties de « {username} » n'ont pas pu être effacées : {exc}")
         try:
             self.annuaire.supprimer(username)
         except ProfilInconnu as exc:

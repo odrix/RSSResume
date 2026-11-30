@@ -148,9 +148,12 @@ des catégories est masquée et la clé n'est pas envoyée.
 
 - `204`, sans corps
 - `404`
+- `500` si le dossier de sortie du profil n'a pas pu être effacé (la ligne reste en base, la suppression est retentable)
 
-Le site ne l'appelle pas aujourd'hui (le profil n'est créé qu'à la confirmation du compte) ;
-il fait partie du contrat pour l'administration à venir.
+Efface le dossier de sortie du profil (`output/{id}/` : journées, audios, lettre) **juste
+avant** de retirer sa ligne de la base : un profil supprimé ne génère plus rien et ne
+laisse plus de fichiers. C'est ce que fait l'administration du site quand elle supprime
+un compte.
 
 ### `GET /api/v1/profils/{username}/journees`
 

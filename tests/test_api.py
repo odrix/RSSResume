@@ -169,6 +169,26 @@ class ProfilsTests(ServeurTestCase):
         self.assertEqual(404, self.appel("GET", "/api/v1/profils/bea")[0])
         self.assertEqual((200, []), self.json("GET", "/api/v1/profils"))
 
+    def test_delete_removes_the_output_files_just_before_the_row(self):
+        """La suppression d'un profil efface son dossier de sortie (`output/{id}/`) avant
+        de retirer la ligne de la base : plus de génération, plus de fichiers."""
+        statut, cree = self.json("POST", "/api/v1/profils", self.BEA)
+        self.assertEqual(201, statut)
+        dossier = self.sortie / cree["id"] / "2026-11-20"
+        dossier.mkdir(parents=True)
+        (dossier / "journee.mp3").write_bytes(b"audio")
+
+        self.assertEqual(204, self.appel("DELETE", "/api/v1/profils/bea")[0])
+
+        self.assertFalse((self.sortie / cree["id"]).exists())
+        self.assertEqual(404, self.appel("GET", "/api/v1/profils/bea")[0])
+
+    def test_delete_without_output_keeps_working(self):
+        """Un profil sans dossier de sortie (créé à la main) se supprime pareil."""
+        self.json("POST", "/api/v1/profils", self.BEA)
+        self.assertEqual(204, self.appel("DELETE", "/api/v1/profils/bea")[0])
+        self.assertFalse(self.sortie.exists())
+
     def test_the_list_is_sorted_by_username(self):
         for nom in ("zoe", "adrien", "bea"):
             self.json("POST", "/api/v1/profils", {"username": nom, "profil": nom})

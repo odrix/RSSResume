@@ -484,7 +484,8 @@ class AnnuaireSqlite(Annuaire):
         return Fiche(fiche.id, fiche.username, document, fiche.cree_le, horodatage)
 
     def supprimer(self, username: str) -> None:
-        """Retire le profil de la base, et de la tournée. Ses sorties restent sur le disque."""
+        """Retire le profil de la base, et de la tournée. Ses sorties sont effacées par la
+        route appelante, juste avant cette ligne."""
         with self._ecriture() as connexion:
             supprimees = connexion.execute(
                 "DELETE FROM profils WHERE username = ?", (username,)

@@ -157,7 +157,7 @@
 						</td>
 						<td>
 							<a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a>
-							{#if ligne.emailCompte && !ligne.desactive && !ligne.admin}
+							{#if ligne.emailCompte}
 								<form
 									method="POST"
 									action="?/supprimer"

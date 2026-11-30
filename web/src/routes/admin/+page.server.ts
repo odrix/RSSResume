@@ -1,7 +1,3 @@
-import { rmSync } from 'node:fs';
-
-import { resolve, sep } from 'node:path';
-
 import { fail } from '@sveltejs/kit';
 
 import { REGIMES, type ResumeProfil, type Securite } from '#lib/profil.js';
@@ -11,8 +7,6 @@ import { ErreurApi, type CoutsProfil, type Retour } from '#lib/server/api-resume
 import { contexte } from '#lib/server/contexte.js';
 
 import { exigerAdmin } from '#lib/server/garde.js';
-
-import { MOTIF_USERNAME } from '#lib/server/validation.js';
 
 import type { Actions, PageServerLoad } from './$types';
 
@@ -230,29 +224,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	};
 };
 
-/** Supprime le répertoire de sortie `output/{username}/` de l'appli de résumé.
- *
- * Le volume qui le porte n'est pas forcément monté dans le conteneur web : un chemin absent
- * n'est pas une erreur (`force`), et un échec est journalisé sans faire échouer la suppression,
- * qui a déjà désactivé le compte et supprimé le profil côté API. */
-function supprimerRepertoireSortie(dossierSortie: string, username: string): void {
-	// `username` vient d'un compte en base, donc du motif validé à l'inscription ; le garde-fou
-	// reste contre un contournement futur du formulaire.
-	if (!MOTIF_USERNAME.test(username)) return;
-	const racine = resolve(dossierSortie);
-	const chemin = resolve(racine, username);
-	if (chemin !== racine && !chemin.startsWith(racine + sep)) return;
-	try {
-		rmSync(chemin, { recursive: true, force: true });
-	} catch (erreur) {
-		console.error(`Répertoire de sortie de ${username} non supprimé (${chemin}) :`, erreur);
-	}
-}
-
 export const actions: Actions = {
 	/** Supprime un compte : désactivation en base (plus de connexion, historique vidé),
-	 * profil supprimé côté API de résumé (stoppe génération et envois), et répertoire de
-	 * sortie vidé. Ni un administrateur, ni soi-même ne peuvent être supprimés. */
+	 * profil supprimé côté API de résumé — c'est l'API qui efface en même temps le
+	 * répertoire de sortie du profil, juste avant la ligne en base (stoppe génération,
+	 * envois et fichiers). Ni un administrateur, ni soi-même ne peuvent être supprimés. */
 	supprimer: async ({ request, locals, url }) => {
 		const admin = exigerAdmin(locals.utilisateur, url);
 		const ctx = contexte();
@@ -271,8 +247,8 @@ export const actions: Actions = {
 		ctx.comptes.desactiver(compte.id);
 
 		// Le profil côté API ensuite : c'est lui qui stoppe la génération (le worker ne lit que
-		// l'annuaire des profils) et les envois de lettre. Une API en panne laisse le compte
-		// désactivé : l'action peut être retentée.
+		// l'annuaire des profils), les envois de lettre, et qui efface les fichiers de sortie.
+		// Une API en panne laisse le compte désactivé : l'action peut être retentée.
 		try {
 			await ctx.api.supprimerProfil(username);
 		} catch (cause) {
@@ -280,7 +256,6 @@ export const actions: Actions = {
 			return fail(502, { message: `Compte désactivé, mais le profil n'a pas pu être supprimé côté API : ${cause.message}` });
 		}
 
-		supprimerRepertoireSortie(ctx.dossierSortie, username);
 		return { supprime: username };
 	}
 };
