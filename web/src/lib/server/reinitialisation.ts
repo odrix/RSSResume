@@ -42,7 +42,8 @@ export class Reinitialisation {
 	 * arrêterait Node. */
 	demander(email: string, origine: string): void {
 		const utilisateur = this.comptes.parEmail(normaliserEmail(email));
-		if (!utilisateur?.confirme) return;
+		// Un compte désactivé n'en reçoit pas : il ne se connectera plus de toute façon.
+		if (!utilisateur?.confirme || utilisateur.desactive) return;
 		setImmediate(() => {
 			this.#envoyer(utilisateur, origine).catch((erreur) => {
 				console.error(`Lien de réinitialisation de ${utilisateur.username} non envoyé :`, erreur);
@@ -57,7 +58,8 @@ export class Reinitialisation {
 		if (lu?.objet !== 'reinitialisation') return null;
 		const compte = this.comptes.parId(lu.compteId);
 		// Une adresse changée depuis l'envoi rend le lien caduc : il visait l'ancienne boîte.
-		if (!compte?.confirme || compte.email !== lu.email) return null;
+		// Un compte désactivé non plus : le lien ne servirait à rien.
+		if (!compte?.confirme || compte.desactive || compte.email !== lu.email) return null;
 		return compte;
 	}
 

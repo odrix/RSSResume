@@ -40,5 +40,10 @@ export const variables = defineEnvVars({
 	DATABASE_PATH: {
 		description: 'Fichier SQLite des comptes du site.',
 		schema: facultative('data/comptes.sqlite')
+	},
+	OUTPUT_DIR: {
+		description:
+			"Racine des sorties de l'appli de résumé (output/{username}/) : vidée à la suppression d'un compte. Le volume partagé n'est pas monté dans le conteneur web, la suppression y est alors sans effet.",
+		schema: facultative('output')
 	}
 });

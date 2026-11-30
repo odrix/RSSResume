@@ -3,6 +3,12 @@
  * un courrier qui garde ses messages. Jamais importé par le site.
  */
 
+import { mkdtempSync } from 'node:fs';
+
+import { tmpdir } from 'node:os';
+
+import { join } from 'node:path';
+
 import { FausseApi } from '../../../mock/faux-api.js';
 import { ClientApiResume } from './api-resume.js';
 import { ouvrirBase } from './base.js';
@@ -77,6 +83,10 @@ export function monter(maintenant: () => number = Date.now) {
 	const journeesLues = new JourneesLues(base, maintenant);
 	const relaisAudio = new RelaisAudio(api, comptes);
 
+	/** Un dossier de sortie temporaire : les tests de la suppression d'un compte y écrivent
+	 * `output/{username}/` et vérifient qu'il part. */
+	const dossierSortie = mkdtempSync(join(tmpdir(), 'rssresume-test-'));
+
 	/** Un compte confirmé, sans passer par l'API : pour les tests qui ne portent pas sur
 	 * l'inscription. */
 	async function creerConfirme(email: string, username: string): Promise<Utilisateur> {
@@ -102,6 +112,7 @@ export function monter(maintenant: () => number = Date.now) {
 		magicLink,
 		journeesLues,
 		relaisAudio,
+		dossierSortie,
 		creerConfirme
 	};
 }

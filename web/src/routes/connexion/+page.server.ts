@@ -37,7 +37,11 @@ export const actions: Actions = {
 		if (!utilisateur) {
 			ctx.limiteParEmail.noter(email);
 			ctx.limiteParIp.noter(ip);
-			// Un seul message pour l'adresse inconnue et le mauvais mot de passe.
+			// Un compte désactivé a son message à lui ; adresse inconnue et mauvais mot de
+			// passe gardent le même message générique.
+			if (ctx.comptes.parEmail(email)?.desactive) {
+				return fail(403, { email, desactive: true, message: 'Votre compte a été désactivé.' });
+			}
 			return fail(400, { email, message: 'Adresse ou mot de passe incorrect.' });
 		}
 

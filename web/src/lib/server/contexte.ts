@@ -12,6 +12,7 @@ import {
 	CONTACT_EMAIL,
 	DATABASE_PATH,
 	MAIL_FROM,
+	OUTPUT_DIR,
 	RESEND_API_KEY,
 	RSSRESUME_API_TOKEN,
 	RSSRESUME_API_URL
@@ -51,6 +52,9 @@ export class Contexte {
 	readonly identifiants: Identifiants;
 	readonly magicLink: MagicLink;
 	readonly journeesLues: JourneesLues;
+	/** Racine des sorties de l'appli de résumé (`output/{username}/`), vidée à la suppression
+	 * d'un compte. Le volume qui la porte n'est pas forcément monté dans ce conteneur. */
+	readonly dossierSortie: string = OUTPUT_DIR || 'output';
 	/** L'adresse publiée sur la page de confidentialité ; vide si aucune n'est configurée. */
 	readonly contact: string = CONTACT_EMAIL || ADMIN_EMAIL;
 	/** Par adresse visée : freine qui s'acharne sur un compte, d'où qu'il vienne. */

@@ -4,7 +4,7 @@
 	import Camembert from './Camembert.svelte';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
 
 	const format = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
 	const quand = (iso: string | null) => (iso ? format.format(new Date(iso)) : '-');
@@ -64,6 +64,12 @@
 {#if data.onglet === 'profils'}
 	<p class="attenue">{data.lignes.length} profil(s) ou compte(s).</p>
 
+	{#if form?.message}
+		<p class="message erreur" role="alert">{form.message}</p>
+	{:else if form && 'supprime' in form}
+		<p class="message succes" role="status">Le compte de {form.supprime} a été supprimé : désactivé, historique vidé, profil et sorties supprimés.</p>
+	{/if}
+
 	<div class="table-defile">
 		<table class="ligne-unique">
 			<thead>
@@ -87,6 +93,7 @@
 					<th scope="col">Coût/résumé 7 j</th>
 					<th scope="col" class="mobile-cache">Coût/résumé 30 j</th>
 					<th scope="col" class="mobile-cache">État email</th>
+					<th scope="col">État</th>
 					<th scope="col"><span class="visuellement-cache">Actions</span></th>
 				</tr>
 			</thead>
@@ -141,7 +148,31 @@
 						<td>{par7.montant} {par7.devise}</td>
 						<td class="mobile-cache">{par30.montant} {par30.devise}</td>
 						<td class="mobile-cache">{ligne.desabonne ? 'désabonné' : ligne.modifieLe === null ? 'sans profil' : 'actif'}</td>
-						<td><a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a></td>
+						<td>
+							{#if ligne.desactive}
+								<span class="attenue">désactivé</span>
+							{:else}
+								-
+							{/if}
+						</td>
+						<td>
+							<a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a>
+							{#if ligne.emailCompte && !ligne.desactive && !ligne.admin}
+								<form
+									method="POST"
+									action="?/supprimer"
+									class="suppression"
+									onsubmit={(evenement) => {
+										if (!confirm(`Supprimer le compte de ${ligne.username} ? Il ne pourra plus se connecter, son historique sera vidé et son profil supprimé.`)) {
+											evenement.preventDefault();
+										}
+									}}
+								>
+									<input type="hidden" name="username" value={ligne.username} />
+									<button type="submit" class="danger">Supprimer</button>
+								</form>
+							{/if}
+						</td>
 					</tr>
 				{/each}
 			</tbody>
@@ -290,6 +321,18 @@
 	 * Svelte l'échappe, le CSS seul le met en forme. */
 	.commentaire {
 		white-space: pre-wrap;
+	}
+
+	.suppression {
+		display: inline-block;
+		margin-left: 0.5rem;
+	}
+
+	.suppression .danger {
+		color: var(--texte);
+		background: var(--surface);
+		border: 3px solid var(--bord);
+		cursor: pointer;
 	}
 
 	.visuellement-cache {

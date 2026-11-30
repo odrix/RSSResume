@@ -42,7 +42,9 @@ export class Utilisateur {
 		readonly username: string,
 		readonly role: Role,
 		readonly admin: boolean,
-		readonly confirme: boolean
+		readonly confirme: boolean,
+		/** Désactivé par l'administrateur : plus aucune connexion, la ligne reste en base. */
+		readonly desactive: boolean
 	) {}
 
 	/** Un résumé se consulte par son propriétaire, ou par l'administrateur. */
@@ -83,6 +85,7 @@ interface LigneCompte {
 	role: Role;
 	cree_le: string;
 	confirme_le: string | null;
+	desactive_le: string | null;
 	derniere_connexion_le: string | null;
 }
 
@@ -94,6 +97,7 @@ export interface CompteListe {
 	derniereConnexionLe: string | null;
 	confirme: boolean;
 	admin: boolean;
+	desactive: boolean;
 }
 
 export class CompteExistant extends Error {
@@ -102,7 +106,7 @@ export class CompteExistant extends Error {
 	}
 }
 
-const COLONNES = 'id, email, username, role, cree_le, confirme_le, derniere_connexion_le';
+const COLONNES = 'id, email, username, role, cree_le, confirme_le, desactive_le, derniere_connexion_le';
 
 export class Comptes {
 	/** Une empreinte jetable, vérifiée quand l'adresse est inconnue : la réponse prend alors
@@ -207,18 +211,22 @@ export class Comptes {
 
 	/** Vérifie le mot de passe, confirmé ou non : c'est à l'appelant de refuser un compte en
 	 * attente, avec un message que seul le titulaire du mot de passe verra.
-	 * Retourne null si le compte n'existe pas ou n'a pas de mot de passe. */
+	 * Retourne null si le compte n'existe pas, n'a pas de mot de passe, ou est désactivé :
+	 * un compte désactivé ne se connecte plus par aucune voie. */
 	async authentifier(email: string, motDePasse: string): Promise<Utilisateur | null> {
 		const ligne = this.base
-			.prepare('SELECT id, hash FROM comptes WHERE email = ?')
-			.get(normaliserEmail(email)) as { id: number; hash: string | null } | undefined;
+			.prepare('SELECT id, hash, desactive_le FROM comptes WHERE email = ?')
+			.get(normaliserEmail(email)) as { id: number; hash: string | null; desactive_le: string | null } | undefined;
 		if (!ligne) {
 			this.#empreinteLeurre ??= this.hacheur.hacher('leurre-pour-un-temps-constant');
 			await this.hacheur.verifier(await this.#empreinteLeurre, motDePasse);
 			return null;
 		}
 		if (!ligne.hash) return null; // Compte sans mot de passe (magic-link uniquement)
-		if (!(await this.hacheur.verifier(ligne.hash, motDePasse))) return null;
+		// La vérification a lieu même pour un compte désactivé : le temps de réponse ne doit
+		// pas dire que le compte est désactivé avant que le mot de passe ne soit tranché.
+		const bon = await this.hacheur.verifier(ligne.hash, motDePasse);
+		if (!bon || ligne.desactive_le !== null) return null;
 		return this.parId(ligne.id);
 	}
 
@@ -268,6 +276,42 @@ export class Comptes {
 		this.base.prepare('DELETE FROM comptes WHERE id = ?').run(id);
 	}
 
+	/** Désactive un compte : la ligne reste (l'unicité email/username bloque la réinscription),
+	 * mais plus aucune connexion n'est possible, et tout l'historique du compte est vidé.
+	 *
+	 * Des DELETE explicites plutôt qu'un `ON DELETE CASCADE` : la ligne `comptes` est gardée,
+	 * et `retours` est keyed par username, pas par id de compte. Le hash part avec : même le
+	 * bon mot de passe ne devra plus ouvrir quoi que ce soit. */
+	desactiver(id: number): void {
+		const ligne = this.base.prepare('SELECT username FROM comptes WHERE id = ?').get(id) as
+			| { username: string }
+			| undefined;
+		if (!ligne) return;
+		const desactiveLe = new Date(this.maintenant()).toISOString();
+		this.base.exec('BEGIN');
+		try {
+			this.base.prepare('DELETE FROM sessions WHERE compte_id = ?').run(id);
+			this.base.prepare('DELETE FROM jetons_email WHERE compte_id = ?').run(id);
+			this.base.prepare('DELETE FROM destinataires_en_attente WHERE compte_id = ?').run(id);
+			this.base.prepare('DELETE FROM consultations WHERE compte_id = ?').run(id);
+			this.base.prepare('DELETE FROM journees_lues WHERE compte_id = ?').run(id);
+			this.base.prepare('DELETE FROM ecoutes WHERE compte_id = ?').run(id);
+			this.base.prepare('DELETE FROM retours WHERE username = ?').run(ligne.username);
+			this.base
+				.prepare(
+					`UPDATE comptes
+					SET desactive_le = ?, hash = NULL,
+						brouillon_profil = NULL, brouillon_prenom = NULL, brouillon_gabarit = NULL
+					WHERE id = ?`
+				)
+				.run(desactiveLe, id);
+			this.base.exec('COMMIT');
+		} catch (erreur) {
+			this.base.exec('ROLLBACK');
+			throw erreur;
+		}
+	}
+
 	/** Supprime les comptes jamais confirmés depuis plus de sept jours. Ils n'ont pas de
 	 * profil côté API : rien à défaire ailleurs. */
 	purgerNonConfirmes(): number {
@@ -289,7 +333,8 @@ export class Comptes {
 			creeLe: ligne.cree_le,
 			derniereConnexionLe: ligne.derniere_connexion_le,
 			confirme: ligne.confirme_le !== null,
-			admin: this.#estAdmin(ligne)
+			admin: this.#estAdmin(ligne),
+			desactive: ligne.desactive_le !== null
 		}));
 	}
 
@@ -310,7 +355,8 @@ export class Comptes {
 			ligne.username,
 			ligne.role,
 			this.#estAdmin(ligne),
-			ligne.confirme_le !== null
+			ligne.confirme_le !== null,
+			ligne.desactive_le !== null
 		);
 	}
 

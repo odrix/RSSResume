@@ -108,6 +108,30 @@ describe('MagicLink', () => {
 		expect(magicLink.valider('inexistant')).toBeNull();
 	});
 
+	it("n'envoie plus de lien à un compte désactivé, sans le dire", async () => {
+		const { magicLink, comptes, courrier, creerConfirme } = monter();
+		const moi = await creerConfirme(EMAIL, 'testuser');
+		comptes.desactiver(moi.id);
+
+		const resultat = await magicLink.demander(EMAIL, ORIGINE, IP);
+
+		// Même réponse qu'une adresse inconnue, mais aucun email parti ni jeton émis.
+		expect(resultat).toEqual({ envoye: false, email: EMAIL });
+		expect(courrier.envoyes).toHaveLength(0);
+		expect(comptes.parEmail(EMAIL)?.desactive).toBe(true);
+	});
+
+	it('refuse de valider un lien pour un compte désactivé entre-temps', async () => {
+		const { magicLink, comptes, courrier, creerConfirme } = monter();
+		const moi = await creerConfirme(EMAIL, 'testuser');
+		await magicLink.demander(EMAIL, ORIGINE, IP);
+		const jeton = jetonEnvoye(courrier);
+
+		comptes.desactiver(moi.id);
+
+		expect(magicLink.valider(jeton)).toBeNull();
+	});
+
 	it('garde les demandes déjà comptées en levant la clé primaire', () => {
 		const base = new DatabaseSync(':memory:');
 		migrer(base, 7);

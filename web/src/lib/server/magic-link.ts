@@ -78,6 +78,10 @@ export class MagicLink {
 			utilisateur = await this.comptes.creer(emailNormalise, username, null);
 		}
 
+		// Un compte désactivé ne reçoit plus de lien : la réponse reste identique à celle d'une
+		// adresse inconnue, pour ne pas révéler que l'adresse a un compte désactivé.
+		if (utilisateur.desactive) return { envoye: false, email: emailNormalise };
+
 		// Invalider les jetons précédents pour cette adresse
 		this.jetons.revoquerTous(utilisateur.id, 'magic-link');
 
@@ -105,6 +109,8 @@ export class MagicLink {
 
 		const utilisateur = this.comptes.parId(lu.compteId);
 		if (!utilisateur || utilisateur.email !== lu.email) return null;
+		// Un compte désactivé entre la demande et le clic : le lien ne doit plus ouvrir de session.
+		if (utilisateur.desactive) return null;
 
 		// Consommer le jeton
 		this.jetons.consommer(jeton);

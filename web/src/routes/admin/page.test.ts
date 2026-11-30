@@ -1,3 +1,6 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { isHttpError, isRedirect } from '@sveltejs/kit';
 import { render } from 'svelte/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,12 +17,20 @@ import Page from './+page.svelte';
 const etat = vi.hoisted(() => ({ env: null as unknown }));
 vi.mock('#lib/server/contexte.js', () => ({ contexte: () => etat.env }));
 
-const { load } = await import('./+page.server.js');
+const { load, actions } = await import('./+page.server.js');
 
 type Env = ReturnType<typeof monter>;
 
 function evenement(utilisateur: Utilisateur | null, recherche = '') {
 	return { locals: { utilisateur }, url: new URL(`https://site.test/admin${recherche}`) } as never;
+}
+
+/** L'événement d'un POST de l'action `?/supprimer` avec le champ username. */
+function evenementSuppression(utilisateur: Utilisateur | null, username: string) {
+	const formulaire = new FormData();
+	formulaire.set('username', username);
+	const requete = new Request('https://site.test/admin?/supprimer', { method: 'POST', body: formulaire });
+	return { request: requete, locals: { utilisateur }, url: new URL('https://site.test/admin') } as never;
 }
 
 function rendre(data: unknown): string {
@@ -289,5 +300,90 @@ describe('/admin, les lignes et les stats', () => {
 		expect(html).toContain('Catégories suivies');
 		expect(html).toContain('Toutes les catégories');
 		expect(html).toContain('Décideur');
+	});
+});
+
+describe('/admin, la suppression d’un compte', () => {
+	let env: Env;
+
+	beforeEach(async () => {
+		env = monter();
+		await env.api.creerProfil('bea', { profil: 'Veille', stack: [], email: ['bea@example.com'], prenom: '', securite: 'exploitant' });
+		etat.env = env;
+	});
+
+	it('désactive le compte, supprime le profil côté API et le répertoire de sortie', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		const bea = await env.creerConfirme('bea@example.com', 'bea');
+		env.sessions.ouvrir(bea.id);
+		env.comptes.noterRetour('bea', '2026-11-22', 'utile');
+		const sortie = join(env.dossierSortie, 'bea');
+		mkdirSync(sortie, { recursive: true });
+		writeFileSync(join(sortie, 'journee.mp3'), 'audio');
+
+		const resultat = (await actions.supprimer(evenementSuppression(admin, 'bea'))) as { supprime: string };
+
+		expect(resultat).toEqual({ supprime: 'bea' });
+		// La ligne reste, marquée désactivée, et plus de connexion.
+		expect(env.comptes.parUsername('bea')?.desactive).toBe(true);
+		expect(await env.comptes.authentifier('bea@example.com', 'une phrase de passe')).toBeNull();
+		expect(env.base.prepare('SELECT COUNT(*) AS n FROM sessions').get()).toEqual({ n: 0 });
+		// L'historique est vidé.
+		expect(env.comptes.retoursSeptJours('bea')).toBe(0);
+		// Le profil est parti côté API.
+		expect((await env.api.listerProfils()).map((p) => p.username)).not.toContain('bea');
+		// Le répertoire de sortie est supprimé.
+		expect(existsSync(sortie)).toBe(false);
+		// La ligne porte l'indicateur « désactivé ».
+		const data = (await load(evenement(admin))) as { lignes: { username: string; desactive: boolean }[] };
+		expect(data.lignes.find((l) => l.username === 'bea')?.desactive).toBe(true);
+		expect(rendre(data)).toContain('désactivé');
+	});
+
+	it('refuse de supprimer un administrateur, et soi-même', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		const sousChef = await env.creerConfirme('souschef@example.com', 'souschef');
+		env.base.prepare("UPDATE comptes SET role = 'admin' WHERE id = ?").run(sousChef.id);
+
+		expect(await actions.supprimer(evenementSuppression(admin, 'souschef'))).toMatchObject({ status: 403 });
+		expect(env.comptes.parUsername('souschef')?.desactive).toBe(false);
+
+		expect(await actions.supprimer(evenementSuppression(admin, 'chef'))).toMatchObject({ status: 403 });
+		expect(env.comptes.parUsername('chef')?.desactive).toBe(false);
+	});
+
+	it("refuse un compte inconnu, et n'est pas ouvert à un membre", async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		const membre = await env.creerConfirme('bea@example.com', 'bea');
+
+		expect(await actions.supprimer(evenementSuppression(admin, 'inconnu'))).toMatchObject({ status: 404 });
+		expect(isHttpError(await leve(actions.supprimer(evenementSuppression(membre, 'bea'))), 404)).toBe(true);
+		expect(isRedirect(await leve(actions.supprimer(evenementSuppression(null, 'bea'))))).toBe(true);
+		expect(env.comptes.parUsername('bea')?.desactive).toBe(false);
+	});
+
+	it("désactive quand même le compte quand l'API est en panne, et le signale", async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		await env.creerConfirme('bea@example.com', 'bea');
+		const apiEnPanne = new ClientApiResume({
+			baseUrl: 'http://api.test/',
+			jeton: JETON,
+			fetch: async (entree, init) => {
+				const requete = new Request(entree, init);
+				if (requete.method === 'DELETE') {
+					return new Response(JSON.stringify({ erreur: 'Erreur interne.' }), { status: 500 });
+				}
+				return env.fausseApi.traiter(requete);
+			}
+		});
+		etat.env = { ...env, api: apiEnPanne };
+
+		const resultat = (await actions.supprimer(evenementSuppression(admin, 'bea'))) as { status: number; data: { message: string } };
+
+		expect(resultat.status).toBe(502);
+		expect(resultat.data.message).toContain('Erreur interne.');
+		// Le compte est désactivé malgré tout : plus de connexion possible.
+		expect(env.comptes.parUsername('bea')?.desactive).toBe(true);
+		expect(await env.comptes.authentifier('bea@example.com', 'une phrase de passe')).toBeNull();
 	});
 });

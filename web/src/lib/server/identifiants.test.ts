@@ -17,6 +17,18 @@ describe('Identifiants : mot de passe', () => {
 		expect(await comptes.authentifier('moi@example.com', NOUVEAU)).toBeNull();
 	});
 
+	it("refuse de vérifier le mot de passe d'un compte désactivé : plus rien ne s'y ouvre", async () => {
+		const { identifiants, comptes, creerConfirme } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+		comptes.desactiver(moi.id);
+
+		await expect(identifiants.changerMotDePasse(moi, ACTUEL, NOUVEAU, undefined)).rejects.toMatchObject({
+			champ: 'motDePasseActuel',
+			message: MOT_DE_PASSE_ACTUEL_INCORRECT
+		});
+		expect(await comptes.authentifier('moi@example.com', ACTUEL)).toBeNull();
+	});
+
 	it('refuse un nouveau mot de passe trop court', async () => {
 		const { identifiants, creerConfirme } = monter();
 		const moi = await creerConfirme('moi@example.com', 'moi');
