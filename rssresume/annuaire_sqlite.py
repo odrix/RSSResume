@@ -32,6 +32,7 @@ from rssresume.profil import (
     CLE_CATEGORIES,
     CLE_EMAIL,
     CLE_FLUX_EXCLUS,
+    CLE_GABARIT,
     CLE_ID,
     CLE_PRENOM,
     CLE_PROFIL,
@@ -165,6 +166,9 @@ class Fiche:
             # Un document écrit avant la clé ne la porte pas : il est servi au défaut, et
             # c'est le défaut que le site doit montrer.
             "securite": self.document.get(CLE_SECURITE, SECURITE_PAR_DEFAUT.value),
+            # Toujours servie, `null` quand le profil n'a pas été construit d'un gabarit :
+            # l'administration affiche alors « N/A » plutôt qu'un libellé trompeur.
+            "gabarit": self.document.get(CLE_GABARIT),
             "modifie_le": self.modifie_le,
         }
         if CLE_AXES in self.document:
@@ -180,7 +184,7 @@ class Fiche:
 #: de POST ou PUT peut porter, validé ensuite par `profil_depuis_dict`.
 CLEFS_DU_FORMAT = (
     CLE_PROFIL, CLE_STACK, CLE_EMAIL, CLE_PRENOM, CLE_SECURITE, CLE_AXES, CLE_CATEGORIES,
-    CLE_FLUX_EXCLUS,
+    CLE_FLUX_EXCLUS, CLE_GABARIT,
 )
 
 
@@ -272,6 +276,14 @@ def document_normalise(
         document[CLE_CATEGORIES] = list(profil.categories)
     if profil.flux_exclus:
         document[CLE_FLUX_EXCLUS] = profil.flux_exclus.en_document()
+    # Le gabarit ne va pas dans `Profil` (la tournée ne le lit pas) : il est repris du brut
+    # validé, rogné, pour que le document stocké dise de quel gabarit vient le profil.
+    gabarit = brut.get(CLE_GABARIT)
+    if gabarit is not None:
+        document[CLE_GABARIT] = {
+            "metier": gabarit["metier"].strip(),
+            "libelle": gabarit["libelle"].strip(),
+        }
     return document
 
 

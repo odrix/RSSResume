@@ -90,6 +90,9 @@ function corpsProfil(saisie: ProfilSaisi, fusion: boolean): ProfilSaisi {
 		securite: saisie.securite
 	};
 	if (saisie.axes !== undefined) corps.axes = saisie.axes;
+	if (saisie.gabarit !== undefined && (fusion || saisie.gabarit !== null)) {
+		corps.gabarit = saisie.gabarit;
+	}
 	if (fusion) {
 		if (saisie.categories !== undefined) corps.categories = saisie.categories;
 	} else if (saisie.categories != null) {

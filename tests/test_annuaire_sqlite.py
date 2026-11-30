@@ -64,7 +64,7 @@ class AnnuaireSqliteTests(Base):
         self.assertEqual(
             {"id": fiche.id, "username": "bea", "profil": "Veille", "stack": ["Traefik"],
              "email": ["b@example.com"], "prenom": "Bea", "securite": "exploitant",
-             "modifie_le": relue.modifie_le},
+             "gabarit": None, "modifie_le": relue.modifie_le},
             relue.complet_json(),
         )
         self.assertEqual("Veille", self.annuaire.profil("bea").texte)
@@ -232,6 +232,30 @@ class TestModifier(Base):
         self.assertNotIn("axes", fiche.document)
         self.assertNotIn("categories", fiche.document)
         self.assertIsNone(self.annuaire.profil("bea").categories)
+
+    def test_le_gabarit_choisi_survit_a_une_modification_partielle(self):
+        """Le gabarit dont le profil a été construit est gardé dans le document : un PUT
+        qui ne porte pas la clé garde celui qui est stocké, un `null` explicite le
+        retire, et la lecture le sert (`null` quand aucun)."""
+        self.annuaire.creer(
+            "bea",
+            {"profil": "B", "gabarit": {"metier": "dev", "libelle": " Développeur "}},
+        )
+
+        fiche = self.annuaire.modifier("bea", {"profil": "B2"})
+        self.assertEqual(
+            {"metier": "dev", "libelle": "Développeur"}, fiche.complet_json()["gabarit"]
+        )
+
+        fiche = self.annuaire.modifier("bea", {"gabarit": None})
+        self.assertIsNone(fiche.complet_json()["gabarit"])
+        self.assertNotIn("gabarit", fiche.document)
+
+    def test_un_gabarit_mal_forme_est_refuse(self):
+        for gabarit in ({"metier": "dev"}, {"libelle": "Dev"}, "dev", {"metier": "", "libelle": "Dev"}, 3):
+            with self.assertRaises(ValueError):
+                self.annuaire.creer("bea", {"profil": "B", "gabarit": gabarit})
+        self.assertEqual([], self.annuaire.usernames())
 
 
 class DesabonnerTests(Base):

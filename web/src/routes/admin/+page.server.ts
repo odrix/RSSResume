@@ -13,6 +13,7 @@ type Onglet = 'profils' | 'stats' | 'retours';
 const ONGLETS: Onglet[] = ['profils', 'stats', 'retours'];
 
 const LIBELLE_PERSONNALISE = 'Personnalisé';
+const LIBELLE_SANS_GABARIT = 'N/A';
 const LIBELLE_TOUTES_CATEGORIES = 'Toutes les catégories';
 
 interface LigneAdmin {
@@ -36,7 +37,8 @@ interface LigneAdmin {
 	securite: Securite | null;
 	/** Libellés des catégories cochées ; `null` quand le profil suit tout le catalogue. */
 	categoriesLibelles: string[] | null;
-	/** Libellé du gabarit dont le texte du profil est repris, « Personnalisé » sinon. */
+	/** Libellé du dernier gabarit appliqué pour construire le profil ; `null` quand le
+	 * profil n'en porte pas (inscription « Autre », profil écrit à la main), affiché « N/A ». */
 	profilChoisi: string | null;
 	journees7j: number;
 	journees30j: number;
@@ -71,16 +73,6 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	} catch (cause) {
 		if (!(cause instanceof ErreurApi)) throw cause;
 		erreur = cause.message;
-	}
-
-	// Les gabarits servent à nommer le profil choisi d'après le texte du profil : un texte
-	// repris tel quel d'un gabarit porte le libellé de ce gabarit, les autres sont « Personnalisé ».
-	let gabarits: { libelle: string; profil: string }[] = [];
-	try {
-		gabarits = (await ctx.api.listerGabarits()).map(({ libelle, profil }) => ({ libelle, profil }));
-	} catch (cause) {
-		if (!(cause instanceof ErreurApi)) throw cause;
-		// Sans gabarits, tout profil est « Personnalisé » : la page marche quand même.
 	}
 
 	const lignes = new Map<string, LigneAdmin>();
@@ -166,8 +158,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		if (detail) {
 			ligne.securite = detail.securite;
 			ligne.categoriesLibelles = detail.categories ?? null;
-			const gabarit = gabarits.find((g) => g.profil === detail.profil);
-			ligne.profilChoisi = gabarit ? gabarit.libelle : LIBELLE_PERSONNALISE;
+			// Le dernier gabarit appliqué est porté par le profil lui-même : plus besoin de
+			// comparer les textes, un profil retouché garde le nom de son gabarit.
+			ligne.profilChoisi = detail.gabarit?.libelle ?? null;
 		}
 		if (journees) {
 			ligne.journees7j = journees.filter((journee) => journee.date >= limite7).length;
@@ -191,10 +184,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const avecProfil = [...lignes.values()].filter((ligne) => ligne.modifieLe !== null);
 
-	const compter = (libelles: (string | null)[]): Tranche[] => {
+	const compter = (libelles: (string | null)[], libelleNul = LIBELLE_PERSONNALISE): Tranche[] => {
 		const comptes = new Map<string, number>();
 		for (const libelle of libelles) {
-			const cle = libelle ?? LIBELLE_PERSONNALISE;
+			const cle = libelle ?? libelleNul;
 			comptes.set(cle, (comptes.get(cle) ?? 0) + 1);
 		}
 		return [...comptes.entries()]
@@ -202,7 +195,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			.sort((a, b) => b.nombre - a.nombre || a.libelle.localeCompare(b.libelle));
 	};
 
-	const repartitionProfils = compter(avecProfil.map((ligne) => ligne.profilChoisi));
+	const repartitionProfils = compter(avecProfil.map((ligne) => ligne.profilChoisi), LIBELLE_SANS_GABARIT);
 	const repartitionSecurite = compter(avecProfil.map((ligne) => ligne.securite));
 	const parCategorie = compter(
 		avecProfil.flatMap((ligne) => (ligne.categoriesLibelles === null ? [LIBELLE_TOUTES_CATEGORIES] : ligne.categoriesLibelles))

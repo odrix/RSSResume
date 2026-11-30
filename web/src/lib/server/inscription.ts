@@ -143,7 +143,9 @@ export class Inscription {
 			// L'adresse du compte vient d'être prouvée : c'est le premier destinataire.
 			email: [compte.email],
 			prenom: brouillon.prenom,
-			securite: gabarit?.securite ?? 'exploitant'
+			securite: gabarit?.securite ?? 'exploitant',
+			// Le gabarit choisi est porté par le profil : l'administration le nomme tel quel.
+			gabarit: gabarit ? { metier: gabarit.metier, libelle: gabarit.libelle } : null
 		};
 		if (gabarit) {
 			// Sans gabarit, les clés restent absentes : axes par défaut et tout le catalogue.

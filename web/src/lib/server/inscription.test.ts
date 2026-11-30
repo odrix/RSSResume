@@ -98,8 +98,10 @@ describe('Inscription', () => {
 			prenom: 'Adrien'
 		});
 		const creation = fausseApi.requetes.find((r) => r.method === 'POST')!;
-		// Le métier choisi n'est pas une propriété du profil : il ne part pas à l'API.
+		// Le métier choisi n'est pas une propriété du profil : il ne part pas à l'API,
+		// mais le gabarit, si, pour que l'administration nomme le profil.
 		expect(await creation.json()).not.toHaveProperty('metier');
+		expect(fausseApi.profils.get('moi')!.gabarit).toEqual({ metier: 'cto', libelle: CTO.libelle });
 	});
 
 	it('garde le texte retouché, avec les réglages du gabarit', async () => {

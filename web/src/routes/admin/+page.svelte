@@ -119,7 +119,7 @@
 								<span class="attenue">aucun</span>
 							{/if}
 						</td>
-						<td class="mobile-cache">{ligne.profilChoisi ?? '-'}</td>
+						<td class="mobile-cache">{ligne.profilChoisi ?? 'N/A'}</td>
 						<td>{ligne.securite ? libelleSecurite(ligne.securite) : '-'}</td>
 						<td>{ligne.categoriesLibelles === null ? (ligne.modifieLe === null ? '-' : 'toutes') : ligne.categoriesLibelles.length}</td>
 						<td class="mobile-cache">{quand(ligne.inscritLe)}</td>

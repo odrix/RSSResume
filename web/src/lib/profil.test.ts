@@ -66,6 +66,15 @@ describe('catégories et axes du formulaire de profil', () => {
 		expect(saisie).not.toHaveProperty('categories');
 	});
 
+	it('relit le gabarit d’où part le formulaire, et sinon ne le touche pas', () => {
+		const donnees = formulaireComplet(['Tech'], []);
+		donnees.set('gabarit_metier', 'rssi');
+		donnees.set('gabarit_libelle', 'RSSI');
+		expect(lireFormulaireProfil(donnees).gabarit).toEqual({ metier: 'rssi', libelle: 'RSSI' });
+		// Sans les champs cachés, `undefined` : l'enregistrement garde celui du profil.
+		expect(lireFormulaireProfil(formulaireComplet(['Tech'], []))).not.toHaveProperty('gabarit');
+	});
+
 	it('tout coché : la clé est retirée, pour suivre aussi les catégories futures', () => {
 		const saisie = lireFormulaireProfil(formulaireComplet(['Tech', 'Cybersécurité', 'Veille concurrentielle'], []));
 		expect(saisie.categories).toBeNull();
@@ -120,7 +129,8 @@ describe('catégories et axes du formulaire de profil', () => {
 			prenom: 'Camille',
 			securite: rssi.securite,
 			axes: rssi.axes,
-			categories: rssi.categories
+			categories: rssi.categories,
+			gabarit: { metier: rssi.metier, libelle: rssi.libelle }
 		});
 		expect(depuisGabarit(null, rssi, null)).toMatchObject({ stack: [], email: [], prenom: '', profil: rssi.profil });
 	});

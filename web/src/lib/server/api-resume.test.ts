@@ -80,8 +80,26 @@ describe('ClientApiResume', () => {
 			expect(c).not.toHaveProperty('id');
 			expect(c).not.toHaveProperty('modifie_le');
 		}
-		expect(corps[1]).toEqual({ ...SAISIE, profil: 'RSSI' });
+		// `cree` porte `gabarit: null` (lu de l'API) : en PUT, un `null` explicite part,
+		// il remet la clé à son défaut côté API.
+		expect(corps[1]).toEqual({ ...SAISIE, profil: 'RSSI', gabarit: null });
 		expect(corps[2].username).toBe('autre');
+	});
+
+	it('envoie le gabarit choisi, et le retire par null en PUT seulement', async () => {
+		const { api, fausseApi } = monter();
+		await api.creerProfil('moi', { ...SAISIE, gabarit: { metier: 'cto', libelle: 'CTO' } });
+		await api.modifierProfil('moi', { ...SAISIE, gabarit: { metier: 'rssi', libelle: 'RSSI' } });
+		await api.modifierProfil('moi', { ...SAISIE, gabarit: null });
+		await api.creerProfil('autre', { ...SAISIE, gabarit: null });
+		const corps = await Promise.all(
+			fausseApi.requetes.filter((r) => r.method !== 'GET').map((r) => r.json())
+		);
+		expect(corps[0].gabarit).toEqual({ metier: 'cto', libelle: 'CTO' });
+		expect(corps[1].gabarit).toEqual({ metier: 'rssi', libelle: 'RSSI' });
+		expect(corps[2].gabarit).toBeNull();
+		// En POST, `null` vaut absence : la clé n'est pas envoyée.
+		expect(corps[3]).not.toHaveProperty('gabarit');
 	});
 
 	it('lit les gabarits', async () => {

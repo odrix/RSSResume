@@ -11,7 +11,7 @@ const MOTIF_USERNAME = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 /**
  * @typedef {string | { nom: string, alias?: string[] }} ComposantStack
  * @typedef {{ slug: string, libelle: string, description: string }} AxeStocke
- * @typedef {{ id: string, username: string, profil: string, stack: ComposantStack[], email: string[], prenom: string, securite: 'exploitant' | 'decideur' | 'curieux', axes?: AxeStocke[], categories?: string[], modifie_le: string }} ProfilStocke
+ * @typedef {{ id: string, username: string, profil: string, stack: ComposantStack[], email: string[], prenom: string, securite: 'exploitant' | 'decideur' | 'curieux', axes?: AxeStocke[], categories?: string[], gabarit: { metier: string, libelle: string } | null, modifie_le: string }} ProfilStocke
  * @typedef {{ metier: string, libelle: string, profil: string, stack: ComposantStack[], securite: 'exploitant' | 'decideur' | 'curieux', axes: AxeStocke[], categories: string[] }} GabaritStocke
  * @typedef {{ titre: string, source: string, url: string | null }} LienStocke
  * @typedef {{ categorie: string, racontee: boolean, resume: string, audio: string | null, ecoute: string | null, articles: LienStocke[], a_surveiller: LienStocke[] }} CategorieStockee
@@ -428,6 +428,7 @@ export class FausseApi {
 			prenom: corps.prenom ?? '',
 			securite: corps.securite ?? 'exploitant',
 			...reglages(corps),
+			gabarit: corps.gabarit ?? null,
 			modifie_le: new Date().toISOString()
 		};
 		this.profils.set(profil.username, profil);
@@ -446,6 +447,7 @@ export class FausseApi {
 			email: [`${username}@example.com`],
 			prenom: '',
 			securite: 'exploitant',
+			gabarit: null,
 			modifie_le: new Date().toISOString()
 		};
 		this.profils.set(username, profil);
@@ -477,6 +479,9 @@ export class FausseApi {
 		};
 		applique('axes');
 		applique('categories');
+		// Le gabarit fusionne comme les autres clés du format : absent il garde sa valeur,
+		// `null` le remet à « aucun ».
+		if (corps.gabarit !== undefined) profil.gabarit = corps.gabarit;
 		Object.assign(profil, {
 			profil: corps.profil,
 			stack: corps.stack ?? [],
