@@ -6,6 +6,7 @@ import {
 	depuisLignes,
 	depuisLignesAxes,
 	erreurSaisieProfil,
+	gabaritOfficiel,
 	lireFormulaireProfil,
 	neSuitQueDesAlertes,
 	PROFIL_PAR_DEFAUT,
@@ -118,6 +119,16 @@ describe('catégories et axes du formulaire de profil', () => {
 		expect(lignes).toHaveLength(6);
 		expect(lignes[0]).toEqual({ slug: 'tests', libelle: 'Tests', description: 'outillage' });
 		expect(lignes[5]).toEqual({ slug: '', libelle: '', description: '' });
+	});
+
+	it('ne retient du gabarit que le libellé de la liste officielle', () => {
+		expect(gabaritOfficiel(GABARITS_DEMO, 'rssi')).toEqual({
+			metier: 'rssi',
+			libelle: GABARITS_DEMO.find((g) => g.metier === 'rssi')!.libelle
+		});
+		// Un métier qui n'est plus proposé ne passe pas : ce serait un libellé hors catalogue.
+		expect(gabaritOfficiel(GABARITS_DEMO, 'inconnu')).toBeNull();
+		expect(gabaritOfficiel([], 'rssi')).toBeNull();
 	});
 
 	it('repartir d’un gabarit remplace texte, régime, axes et catégories, et garde le reste', () => {

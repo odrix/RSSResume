@@ -3,6 +3,7 @@ import {
 	categoriesACocher,
 	depuisGabarit,
 	erreurSaisieProfil,
+	gabaritOfficiel,
 	lireFormulaireProfil,
 	saisieAReafficher,
 	type CategoriesProposees,
@@ -82,6 +83,17 @@ export const actions: Actions = {
 			fail(statut, { message, saisie: saisieAReafficher(saisie, donnees), champ });
 		const refus = erreurSaisieProfil(saisie);
 		if (refus) return refusee(422, refus.message, refus.champ);
+		// Le gabarit envoyé n'est retenu que s'il est encore dans la liste officielle, et
+		// c'est le libellé officiel qui est enregistré : l'administration n'affichera ainsi
+		// que des libellés du catalogue, ou « N/A ».
+		if (saisie.gabarit) {
+			const gabarits = await auMieux<Gabarit[]>(contexte().api.listerGabarits(), []);
+			const officiel = gabaritOfficiel(gabarits, saisie.gabarit.metier);
+			if (!officiel) {
+				return refusee(422, "Ce gabarit n'est plus proposé : enregistrez sans, ou choisissez-en un autre.", 'gabarit');
+			}
+			saisie.gabarit = officiel;
+		}
 		try {
 			const { liensEnvoyes } = await contexte().destinataires.enregistrerProfil(
 				utilisateur,

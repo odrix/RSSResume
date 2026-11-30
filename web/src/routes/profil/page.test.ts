@@ -1,5 +1,5 @@
 import { render } from 'svelte/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { REGIMES, type CategoriesProposees, type Profil, type ProfilSaisi } from '#lib/profil.js';
 import { monter } from '#lib/server/outils-test.js';
 import Page from './+page.svelte';
@@ -240,5 +240,52 @@ describe('page Mon profil', () => {
 		expect(html).not.toContain('rubriques et catégories');
 		expect(html).toContain('Remplace le texte, le régime de sécurité, les rubriques par ceux');
 		expect(champs(html, 'categories_editees')).toEqual([]);
+	});
+});
+
+const etat = vi.hoisted(() => ({ env: null as unknown }));
+vi.mock('#lib/server/contexte.js', () => ({ contexte: () => etat.env }));
+
+describe('action enregistrer, la vérification du gabarit', () => {
+	function requete(utilisateur: unknown, donnees: FormData) {
+		return {
+			locals: { utilisateur },
+			request: new Request('https://site.test/profil', { method: 'POST', body: donnees }),
+			url: new URL('https://site.test/profil')
+		} as never;
+	}
+
+	function formulaireGabarit(metier: string, libelle: string): FormData {
+		const donnees = new FormData();
+		donnees.set('profil', 'Veille.');
+		donnees.set('gabarit_metier', metier);
+		donnees.set('gabarit_libelle', libelle);
+		return donnees;
+	}
+
+	it("n'enregistre que le libellé officiel du gabarit, et refuse un métier plus proposé", async () => {
+		const env = monter();
+		etat.env = env;
+		const { actions } = await import('./+page.server.js');
+		const utilisateur = await env.creerConfirme('moi@example.com', 'moi');
+
+		// Le libellé envoyé avec le formulaire est ignoré : c'est celui du catalogue qui part.
+		await actions.default(requete(utilisateur, formulaireGabarit('cto', 'Libellé bidon')));
+		expect(env.fausseApi.profils.get('moi')?.gabarit).toEqual({
+			metier: 'cto',
+			libelle: 'CTO, direction technique'
+		});
+
+		// Un métier qui n'est plus dans la liste officielle est refusé, rien n'est enregistré.
+		const refus = (await actions.default(requete(utilisateur, formulaireGabarit('inconnu', 'X')))) as {
+			status: number;
+			data: { champ: string; message: string };
+		};
+		expect(refus.status).toBe(422);
+		expect(refus.data.champ).toBe('gabarit');
+		expect(env.fausseApi.profils.get('moi')?.gabarit).toEqual({
+			metier: 'cto',
+			libelle: 'CTO, direction technique'
+		});
 	});
 });

@@ -103,6 +103,15 @@ export interface GabaritChoisi {
 	libelle: string;
 }
 
+/** Le gabarit officiel correspondant à un `metier`, avec le libellé de la liste officielle :
+ * ce qui sera stocké dans le profil, pour que l'administration n'affiche que des libellés
+ * du catalogue (ou « N/A »). `null` quand le métier n'est plus proposé. */
+
+export function gabaritOfficiel(gabarits: Gabarit[], metier: string): GabaritChoisi | null {
+	const trouve = gabarits.find((gabarit) => gabarit.metier === metier);
+	return trouve ? { metier: trouve.metier, libelle: trouve.libelle } : null;
+}
+
 /** Ce que l'API rend d'un profil, intégralement. */
 export interface Profil {
 	/** UUID attribué par l'API à la création, immuable. Le site adresse pourtant les

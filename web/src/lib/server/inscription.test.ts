@@ -104,6 +104,24 @@ describe('Inscription', () => {
 		expect(fausseApi.profils.get('moi')!.gabarit).toEqual({ metier: 'cto', libelle: CTO.libelle });
 	});
 
+	it('met le gabarit à null quand le métier choisi a disparu du catalogue entre-temps', async () => {
+		const env = monter();
+		const { courrier, fausseApi } = env;
+		// Sans cache des gabarits : le catalogue relu à la confirmation est le nouveau.
+		const apiSansCache = new ClientApiResume({
+			baseUrl: 'http://api.test/',
+			jeton: JETON,
+			fetch: fausseApi.traiter,
+			dureeGabaritsMs: 0
+		});
+		const inscription = new Inscription(env.comptes, env.jetons, apiSansCache, courrier);
+		await inscription.inscrire({ ...SAISIE, metier: 'cto' }, ORIGINE);
+		// Le catalogue des gabarits a changé depuis l'inscription.
+		fausseApi.gabarits = GABARITS_DEMO.filter((gabarit) => gabarit.metier !== 'cto');
+		await inscription.confirmer(jetonDuLien(courrier.envoyes[0].texte), ORIGINE);
+		expect(fausseApi.profils.get('moi')!.gabarit).toBeNull();
+	});
+
 	it('garde le texte retouché, avec les réglages du gabarit', async () => {
 		const { inscription, courrier, fausseApi } = monter();
 		await inscription.inscrire({ ...SAISIE, metier: 'cto', profil: ' CTO, surtout la donnée. ' }, ORIGINE);
