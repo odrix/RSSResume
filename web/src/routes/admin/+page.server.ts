@@ -225,10 +225,38 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 };
 
 export const actions: Actions = {
-	/** Supprime un compte : désactivation en base (plus de connexion, historique vidé),
-	 * profil supprimé côté API de résumé — c'est l'API qui efface en même temps le
-	 * répertoire de sortie du profil, juste avant la ligne en base (stoppe génération,
-	 * envois et fichiers). Ni un administrateur, ni soi-même ne peuvent être supprimés. */
+	/** Désactive un compte (soft delete) : plus de connexion, sessions et jetons supprimés,
+	 * mais la ligne et l'historique restent — le compte peut être réactivé. */
+	desactiver: async ({ request, locals, url }) => {
+		const admin = exigerAdmin(locals.utilisateur, url);
+		const ctx = contexte();
+		const username = String((await request.formData()).get('username') ?? '');
+		const compte = ctx.comptes.parUsername(username);
+		if (!compte) return fail(404, { message: `Aucun compte pour ${username}.` });
+		if (compte.admin) return fail(403, { message: 'Un compte administrateur ne peut pas être désactivé.' });
+		if (compte.username === admin.username) {
+			return fail(403, { message: 'Vous ne pouvez pas désactiver votre propre compte.' });
+		}
+		ctx.comptes.desactiver(compte.id);
+		return { desactive: username };
+	},
+
+	/** Réactive un compte désactivé. */
+	reactiver: async ({ request, locals, url }) => {
+		exigerAdmin(locals.utilisateur, url);
+		const ctx = contexte();
+		const username = String((await request.formData()).get('username') ?? '');
+		const compte = ctx.comptes.parUsername(username);
+		if (!compte) return fail(404, { message: `Aucun compte pour ${username}.` });
+		if (!compte.desactive) return fail(409, { message: `${username} n'est pas désactivé.` });
+		ctx.comptes.reactiver(compte.id);
+		return { reactive: username };
+	},
+
+	/** Annihile un compte et tout ce qui va avec : profil et fichiers de sortie côté API
+	 * (c'est l'API qui efface le répertoire de sortie juste avant la ligne en base), puis
+	 * la ligne du compte et ses données associées (sessions, jetons, historique, retours).
+	 * En cas d'erreur, rien de plus n'est fait. Ni un administrateur, ni soi-même. */
 	supprimer: async ({ request, locals, url }) => {
 		const admin = exigerAdmin(locals.utilisateur, url);
 		const ctx = contexte();
@@ -237,25 +265,29 @@ export const actions: Actions = {
 		const username = String(donnees.get('username') ?? '');
 
 		const compte = ctx.comptes.parUsername(username);
-		if (!compte) return fail(404, { message: `Aucun compte pour ${username}.` });
-		if (compte.admin) return fail(403, { message: 'Un compte administrateur ne peut pas être supprimé.' });
-		if (compte.username === admin.username) {
+		if (compte?.admin) return fail(403, { message: 'Un compte administrateur ne peut pas être supprimé.' });
+		if (compte && compte.username === admin.username) {
 			return fail(403, { message: 'Vous ne pouvez pas supprimer votre propre compte.' });
 		}
 
-		// La désactivation d'abord : plus aucune connexion possible, même si l'API est en panne.
-		ctx.comptes.desactiver(compte.id);
-
-		// Le profil côté API ensuite : c'est lui qui stoppe la génération (le worker ne lit que
-		// l'annuaire des profils), les envois de lettre, et qui efface les fichiers de sortie.
-		// Une API en panne laisse le compte désactivé : l'action peut être retentée.
+		// Le profil d'abord : l'API efface ses fichiers de sortie puis sa ligne en base.
+		// Un profil absent (404) n'est pas une erreur : le compte peut exister sans profil.
+		// Toute autre erreur : rien de plus, le compte est intact et l'action retentable.
+		let profilSupprime = true;
 		try {
 			await ctx.api.supprimerProfil(username);
 		} catch (cause) {
 			if (!(cause instanceof ErreurApi)) throw cause;
-			return fail(502, { message: `Compte désactivé, mais le profil n'a pas pu être supprimé côté API : ${cause.message}` });
+			if (!cause.introuvable) {
+				return fail(502, { message: `Le profil n'a pas pu être supprimé côté API : ${cause.message}` });
+			}
+			profilSupprime = false;
 		}
 
+		if (!compte && !profilSupprime) {
+			return fail(404, { message: `Ni compte ni profil pour ${username}.` });
+		}
+		if (compte) ctx.comptes.supprimer(compte.id);
 		return { supprime: username };
 	}
 };

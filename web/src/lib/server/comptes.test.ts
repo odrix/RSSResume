@@ -197,23 +197,18 @@ describe('Comptes', () => {
 		expect(comptes.retoursSeptJours('bea')).toBe(0);
 	});
 
-	it('désactive un compte : la ligne reste, mais plus de connexion et historique vidé', async () => {
+	it('désactive un compte (soft delete) : la ligne et l’historique restent, plus de connexion', async () => {
 		const { base, comptes, sessions, jetons, creerConfirme } = monter();
 		const moi = await creerConfirme('moi@example.com', 'moi');
 		const autre = await creerConfirme('autre@example.com', 'autre');
 
-		// Un historique : session, jetons, destinataire en attente, consultations, écoutes, retours.
+		// Un historique : session, jetons, consultations, écoutes, retours.
 		sessions.ouvrir(moi.id);
 		jetons.emettre(moi.id, 'moi@example.com', 'magic-link');
-		base.prepare('INSERT INTO destinataires_en_attente (compte_id, email) VALUES (?, ?)').run(moi.id, 'dest@example.com');
 		base.prepare('INSERT OR IGNORE INTO consultations (compte_id, jour) VALUES (?, ?)').run(moi.id, '2026-11-23');
-		base.prepare('INSERT OR IGNORE INTO journees_lues (compte_id, date, origine, lue_le) VALUES (?, ?, ?, ?)').run(moi.id, '2026-11-22', 'pages', '2026-11-23');
 		comptes.noterEcoute(moi.id, '2026-11-22');
 		comptes.noterRetour('moi', '2026-11-22', 'utile');
 		comptes.noterRetour('autre', '2026-11-22', 'utile');
-		await comptes.creer('attente@example.com', 'attente', 'une phrase de passe', { profil: 'Veille', prenom: 'A', gabarit: null });
-		const enAttente = comptes.parEmail('attente@example.com')!;
-		base.prepare('UPDATE comptes SET brouillon_profil = ? WHERE id = ?').run('brouillon', enAttente.id);
 
 		comptes.desactiver(moi.id);
 
@@ -226,32 +221,61 @@ describe('Comptes', () => {
 		expect(comptes.conflit('autre@example.com', 'moi')).toBeInstanceOf(CompteExistant);
 		expect(comptes.lister().find((c) => c.username === 'moi')?.desactive).toBe(true);
 
-		// Plus de connexion, même avec le bon mot de passe.
+		// Plus de connexion, même avec le bon mot de passe ; sessions et jetons partis.
 		expect(await comptes.authentifier('moi@example.com', 'une phrase de passe')).toBeNull();
-
-		// L'historique est vidé, y compris le hash et le brouillon.
 		expect(base.prepare('SELECT COUNT(*) AS n FROM sessions WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
 		expect(base.prepare('SELECT COUNT(*) AS n FROM jetons_email WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
-		expect(base.prepare('SELECT COUNT(*) AS n FROM destinataires_en_attente WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
-		expect(base.prepare('SELECT COUNT(*) AS n FROM consultations WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
-		expect(base.prepare('SELECT COUNT(*) AS n FROM journees_lues WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
-		expect(base.prepare('SELECT COUNT(*) AS n FROM ecoutes WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
-		expect(base.prepare('SELECT COUNT(*) AS n FROM retours WHERE username = ?').get('moi')).toEqual({ n: 0 });
-		expect(base.prepare('SELECT hash, brouillon_profil, brouillon_prenom, brouillon_gabarit FROM comptes WHERE id = ?').get(moi.id)).toEqual({
-			hash: null,
-			brouillon_profil: null,
-			brouillon_prenom: null,
-			brouillon_gabarit: null
-		});
+
+		// Soft delete : hash et historique sont gardés, la réactivation rend tout.
+		expect(base.prepare('SELECT hash FROM comptes WHERE id = ?').get(moi.id)).not.toEqual({ hash: null });
+		expect(base.prepare('SELECT COUNT(*) AS n FROM consultations WHERE compte_id = ?').get(moi.id)).toEqual({ n: 1 });
+		expect(base.prepare('SELECT COUNT(*) AS n FROM retours WHERE username = ?').get('moi')).toEqual({ n: 1 });
 
 		// L'autre compte n'est pas touché.
 		expect(await comptes.authentifier('autre@example.com', 'une phrase de passe')).not.toBeNull();
 		expect(base.prepare('SELECT COUNT(*) AS n FROM retours WHERE username = ?').get('autre')).toEqual({ n: 1 });
+	});
 
-		// Le brouillon d'un compte en attente part aussi à la désactivation.
-		comptes.desactiver(enAttente.id);
-		expect(comptes.brouillon(enAttente.id)).toEqual({ profil: '', prenom: '', gabarit: null });
-		expect(comptes.parId(enAttente.id)?.desactive).toBe(true);
+	it('réactive un compte désactivé : le flag retombe et la connexion remarche', async () => {
+		const { comptes, creerConfirme } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+
+		comptes.desactiver(moi.id);
+		expect(comptes.parId(moi.id)?.desactive).toBe(true);
+		expect(await comptes.authentifier('moi@example.com', 'une phrase de passe')).toBeNull();
+
+		comptes.reactiver(moi.id);
+		expect(comptes.parId(moi.id)?.desactive).toBe(false);
+		expect(await comptes.authentifier('moi@example.com', 'une phrase de passe')).not.toBeNull();
+	});
+
+	it('supprime un compte : annihilation, la ligne et tout son historique partent', async () => {
+		const { base, comptes, sessions, jetons, creerConfirme } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+		const autre = await creerConfirme('autre@example.com', 'autre');
+
+		sessions.ouvrir(moi.id);
+		jetons.emettre(moi.id, 'moi@example.com', 'magic-link');
+		base.prepare('INSERT OR IGNORE INTO consultations (compte_id, jour) VALUES (?, ?)').run(moi.id, '2026-11-23');
+		comptes.noterEcoute(moi.id, '2026-11-22');
+		comptes.noterRetour('moi', '2026-11-22', 'utile');
+		comptes.noterRetour('autre', '2026-11-22', 'utile');
+		comptes.desactiver(moi.id);
+
+		comptes.supprimer(moi.id);
+
+		// La ligne est partie : email et username redeviennent libres.
+		expect(comptes.parId(moi.id)).toBeNull();
+		expect(comptes.conflit('moi@example.com', 'moi')).toBeNull();
+		expect(base.prepare('SELECT COUNT(*) AS n FROM sessions WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
+		expect(base.prepare('SELECT COUNT(*) AS n FROM jetons_email WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
+		expect(base.prepare('SELECT COUNT(*) AS n FROM consultations WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
+		expect(base.prepare('SELECT COUNT(*) AS n FROM ecoutes WHERE compte_id = ?').get(moi.id)).toEqual({ n: 0 });
+		expect(base.prepare('SELECT COUNT(*) AS n FROM retours WHERE username = ?').get('moi')).toEqual({ n: 0 });
+
+		// L'autre compte n'est pas touché.
+		expect(await comptes.authentifier('autre@example.com', 'une phrase de passe')).not.toBeNull();
+		expect(base.prepare('SELECT COUNT(*) AS n FROM retours WHERE username = ?').get('autre')).toEqual({ n: 1 });
 	});
 
 	it('compte un retour récent sur une vieille journée par sa date de vote', () => {

@@ -272,8 +272,23 @@ export class Comptes {
 		return ligne ? this.#utilisateur(ligne) : null;
 	}
 
+	/** Annihile un compte : la ligne part, et avec elle tout ce qui en dépend (sessions,
+	 * jetons, destinataires en attente, consultations, journées lues, écoutes — cascade),
+	 * plus les retours keyed par username, qui n'ont pas de clé étrangère. L'email et le
+	 * username redeviennent libres. */
 	supprimer(id: number): void {
-		this.base.prepare('DELETE FROM comptes WHERE id = ?').run(id);
+		const ligne = this.base.prepare('SELECT username FROM comptes WHERE id = ?').get(id) as
+			| { username: string }
+			| undefined;
+		this.base.exec('BEGIN');
+		try {
+			if (ligne) this.base.prepare('DELETE FROM retours WHERE username = ?').run(ligne.username);
+			this.base.prepare('DELETE FROM comptes WHERE id = ?').run(id);
+			this.base.exec('COMMIT');
+		} catch (erreur) {
+			this.base.exec('ROLLBACK');
+			throw erreur;
+		}
 	}
 
 	/** Désactive un compte : la ligne reste (l'unicité email/username bloque la réinscription),
@@ -282,34 +297,27 @@ export class Comptes {
 	 * Des DELETE explicites plutôt qu'un `ON DELETE CASCADE` : la ligne `comptes` est gardée,
 	 * et `retours` est keyed par username, pas par id de compte. Le hash part avec : même le
 	 * bon mot de passe ne devra plus ouvrir quoi que ce soit. */
+	/** Désactive un compte : soft delete. La ligne reste avec `desactive_le` posé (email et
+	 * username restent réservés), les sessions et jetons partent (plus aucun accès), mais
+	 * le hash et tout l'historique restent : une réactivation rend le compte tel qu'il était. */
 	desactiver(id: number): void {
-		const ligne = this.base.prepare('SELECT username FROM comptes WHERE id = ?').get(id) as
-			| { username: string }
-			| undefined;
-		if (!ligne) return;
-		const desactiveLe = new Date(this.maintenant()).toISOString();
 		this.base.exec('BEGIN');
 		try {
 			this.base.prepare('DELETE FROM sessions WHERE compte_id = ?').run(id);
 			this.base.prepare('DELETE FROM jetons_email WHERE compte_id = ?').run(id);
-			this.base.prepare('DELETE FROM destinataires_en_attente WHERE compte_id = ?').run(id);
-			this.base.prepare('DELETE FROM consultations WHERE compte_id = ?').run(id);
-			this.base.prepare('DELETE FROM journees_lues WHERE compte_id = ?').run(id);
-			this.base.prepare('DELETE FROM ecoutes WHERE compte_id = ?').run(id);
-			this.base.prepare('DELETE FROM retours WHERE username = ?').run(ligne.username);
 			this.base
-				.prepare(
-					`UPDATE comptes
-					SET desactive_le = ?, hash = NULL,
-						brouillon_profil = NULL, brouillon_prenom = NULL, brouillon_gabarit = NULL
-					WHERE id = ?`
-				)
-				.run(desactiveLe, id);
+				.prepare('UPDATE comptes SET desactive_le = ? WHERE id = ? AND desactive_le IS NULL')
+				.run(new Date(this.maintenant()).toISOString(), id);
 			this.base.exec('COMMIT');
 		} catch (erreur) {
 			this.base.exec('ROLLBACK');
 			throw erreur;
 		}
+	}
+
+	/** Réactive un compte désactivé : le flag retombe, le compte redevient utilisable. */
+	reactiver(id: number): void {
+		this.base.prepare('UPDATE comptes SET desactive_le = NULL WHERE id = ?').run(id);
 	}
 
 	/** Supprime les comptes jamais confirmés depuis plus de sept jours. Ils n'ont pas de

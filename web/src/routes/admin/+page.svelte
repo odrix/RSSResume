@@ -67,7 +67,11 @@
 	{#if form?.message}
 		<p class="message erreur" role="alert">{form.message}</p>
 	{:else if form && 'supprime' in form}
-		<p class="message succes" role="status">Le compte de {form.supprime} a été supprimé : désactivé, historique vidé, profil et sorties supprimés.</p>
+		<p class="message succes" role="status">« {form.supprime} » a été supprimé : compte, profil, historique et fichiers de sortie effacés.</p>
+	{:else if form && 'desactive' in form}
+		<p class="message succes" role="status">Le compte de « {form.desactive} » est désactivé : plus de connexion possible, il peut être réactivé.</p>
+	{:else if form && 'reactive' in form}
+		<p class="message succes" role="status">Le compte de « {form.reactive} » est réactivé.</p>
 	{/if}
 
 	<div class="table-defile">
@@ -157,13 +161,24 @@
 						</td>
 						<td>
 							<a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a>
-							{#if ligne.emailCompte}
+							{#if ligne.emailCompte && !ligne.desactive}
+								<form method="POST" action="?/desactiver" class="suppression">
+									<input type="hidden" name="username" value={ligne.username} />
+									<button type="submit" class="secondaire">Désactiver</button>
+								</form>
+							{:else if ligne.emailCompte && ligne.desactive}
+								<form method="POST" action="?/reactiver" class="suppression">
+									<input type="hidden" name="username" value={ligne.username} />
+									<button type="submit" class="secondaire">Réactiver</button>
+								</form>
+							{/if}
+							{#if ligne.emailCompte || ligne.modifieLe !== null}
 								<form
 									method="POST"
 									action="?/supprimer"
 									class="suppression"
 									onsubmit={(evenement) => {
-										if (!confirm(`Supprimer le compte de ${ligne.username} ? Il ne pourra plus se connecter, son historique sera vidé et son profil supprimé.`)) {
+										if (!confirm(`Supprimer définitivement ${ligne.username} ? Compte, profil, historique et fichiers de sortie seront effacés.`)) {
 											evenement.preventDefault();
 										}
 									}}
