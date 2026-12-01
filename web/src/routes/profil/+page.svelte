@@ -170,6 +170,11 @@
 			<li><strong>Ce que je veux suivre</strong>, les sujets qui vous font agir ou décider.</li>
 			<li><strong>Ce qui ne m'intéresse pas</strong>, ce qui encombre sans rien vous apprendre.</li>
 		</ul>
+		<p class="aide">
+			À ne pas confondre avec les rubriques du résumé plus bas : ce texte guide la notation et la
+			rédaction des résumés, les rubriques ne servent qu'à ranger les articles retenus dans l'ordre
+			de lecture.
+		</p>
 		{#if exemple}
 			<details class="exemple">
 				<summary class="aide">Exemple : le gabarit « {exemple.libelle} »</summary>
@@ -226,7 +231,8 @@
 			{:else}
 				<p class="aide">
 					Ce qui n'est pas coché n'est ni noté ni résumé pour vous. Tout coché : vous suivrez aussi les
-					catégories ajoutées plus tard.
+					catégories ajoutées plus tard. Les catégories choisissent les sujets suivis ; une fois les
+					articles retenus, les rubriques du résumé décident de l'ordre dans lequel vous les lirez.
 				</p>
 				<input type="hidden" name="categories_editees" value="1" />
 				{#each categoriesProposees as categorie (categorie.libelle)}
@@ -257,8 +263,18 @@
 	<details class="bloc" open={erreurDe('axes') !== null}>
 		<summary><strong>Rubriques du résumé</strong> <span class="aide">(facultatif)</span></summary>
 		<p class="aide">
-			Les rubriques entre lesquelles vos articles sont rangés, de {NOMBRE_MIN_AXES} à {NOMBRE_MAX_AXES} :
-			un nom court, et ce qu'elle couvre. La dernière reçoit ce qui ne va nulle part ailleurs. Toutes
+			Chaque article retenu est rangé dans l'une de ces rubriques, et c'est ce rangement qui structure
+			votre digest : le résumé et l'audio racontent les articles regroupés par rubrique, le meilleur
+			score en tête de chaque groupe. La dernière rubrique attrape ce qui ne va nulle part ailleurs.
+		</p>
+		<p class="aide">
+			Ce n'est ni le profil de veille ni les catégories suivies : le profil de veille est le texte libre
+			qui dit à la notation et au résumé ce qui compte pour vous ; les catégories choisissent les sujets
+			qui entrent dans votre digest ; les rubriques ne choisissent aucun article, elles disent dans quel
+			chapitre du résumé chacun atterrit.
+		</p>
+		<p class="aide">
+			De {NOMBRE_MIN_AXES} à {NOMBRE_MAX_AXES} rubriques : un nom court, et ce qu'elle couvre. Toutes
 			vides : les rubriques par défaut ({AXES_PAR_DEFAUT.join(', ')}).
 		</p>
 		<input type="hidden" name="axes_edites" value="1" />

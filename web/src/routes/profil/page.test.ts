@@ -206,6 +206,37 @@ describe('page Mon profil', () => {
 		expect(section(refuse, 'Rubriques du résumé')).not.toMatch(/<details[^>]*\sopen/);
 	});
 
+	it('explique ce que sont les rubriques du résumé, et les distingue du profil et des catégories', () => {
+
+		const html = rendre({});
+		const rubrique = section(html, 'Rubriques du résumé');
+		// Ce que la rubrique montre, et comment elle structure le digest.
+		expect(rubrique).toContain("c'est ce rangement qui structure votre digest");
+		expect(rubrique).toContain('regroupés par rubrique, le meilleur score en tête de chaque groupe');
+		expect(rubrique).toContain('La dernière rubrique attrape ce qui ne va nulle part ailleurs');
+		// La différence avec le profil de veille et les catégories suivies.
+		expect(rubrique).toContain("Ce n'est ni le profil de veille ni les catégories suivies");
+		expect(rubrique).toContain('dans quel chapitre du résumé chacun atterrit');
+		expect(rubrique).toContain('reglementaire, cyber, marche, stack, autre');
+		// La distinction est aussi dite depuis le profil de veille et les catégories.
+		expect(html).toContain('À ne pas confondre avec les rubriques du résumé plus bas');
+		expect(section(html, 'Catégories suivies')).toContain(
+			"les rubriques du résumé décident de l'ordre dans lequel vous les lirez"
+		);
+	});
+
+	it('réaffiche les rubriques modifiées telles quelles après un refus', () => {
+
+		const saisie: ProfilSaisi = {
+			...PROFIL,
+			axes: [{ slug: 'qualite', libelle: 'Qualité', description: 'tests, revue de code' }]
+		};
+		const html = rendre({}, { message: 'axes : refusé', saisie, champ: 'axes' });
+		const rubrique = section(html, 'Rubriques du résumé');
+		expect(rubrique).toContain('value="Qualité"');
+		expect(rubrique).toContain('value="tests, revue de code"');
+	});
+
 	it('présente la stack comme facultative, sans CERT-FR ni Keycloak', () => {
 		const html = rendre({});
 		expect(html).toContain('si vous exploitez des serveurs ou des logiciels');
