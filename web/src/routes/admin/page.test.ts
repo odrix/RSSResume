@@ -209,8 +209,46 @@ describe('/admin, les lignes et les stats', () => {
 		env.fausseApi.ajouterAudio('bea', AUIJOURD_HUI, 'journee.mp3', mp3Silencieux(2));
 		env.fausseApi.ajouterAudio('bea', ilYa(1), 'journee.mp3', mp3Silencieux(2));
 		env.fausseApi.ajouterCouts('bea', {
-			couts_7j: { devise: 'EUR', total: 0.9, tarification_complete: true, modeles_sans_tarif: [] },
-			couts_30j: { devise: 'EUR', total: null, tarification_complete: false, modeles_sans_tarif: ['modele-x'] }
+			couts_7j: {
+				devise: 'EUR',
+				total: 0.9,
+				tarification_complete: true,
+				modeles_sans_tarif: [],
+				par_typologie: {
+					scoring: { appels: 2, tokens_entree: 100, tokens_sortie: 50, tokens_raisonnement: 0, cout: 0.1, modeles: ['modele-a'] },
+					resume: { appels: 3, tokens_entree: 900, tokens_sortie: 300, tokens_raisonnement: 20, cout: 0.8, modeles: ['modele-a'] }
+				}
+			},
+			couts_30j: {
+				devise: 'EUR',
+				total: null,
+				tarification_complete: false,
+				modeles_sans_tarif: ['modele-x'],
+				par_typologie: {
+					scoring: { appels: 5, tokens_entree: 250, tokens_sortie: 120, tokens_raisonnement: 0, cout: null, modeles: ['modele-x'] },
+					tts: { appels: 1, tokens_entree: 0, tokens_sortie: 0, tokens_raisonnement: 0, cout: 0.05, modeles: ['tts-1'], caracteres: 1200 }
+				}
+			}
+		});
+		env.fausseApi.ajouterCouts('cle', {
+			couts_7j: {
+				devise: 'EUR',
+				total: 0.1,
+				tarification_complete: true,
+				modeles_sans_tarif: [],
+				par_typologie: {
+					resume: { appels: 1, tokens_entree: 300, tokens_sortie: 100, tokens_raisonnement: 0, cout: 0.1, modeles: ['modele-b'] }
+				}
+			},
+			couts_30j: {
+				devise: 'EUR',
+				total: 0.2,
+				tarification_complete: true,
+				modeles_sans_tarif: [],
+				par_typologie: {
+					montage: { appels: 1, tokens_entree: 0, tokens_sortie: 0, tokens_raisonnement: 0, cout: 0.2, modeles: ['modele-b'] }
+				}
+			}
 		});
 
 		const data = (await load(evenement(admin))) as {
@@ -227,6 +265,95 @@ describe('/admin, les lignes et les stats', () => {
 		// 0,9 EUR sur 2 journées : 0,45 par résumé.
 		expect(html).toContain('0.450000 EUR');
 		expect(html).not.toContain('? (');
+	});
+
+	it('agrège le coût total 30 jours et la répartition par poste sur 7 et 30 jours', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		env.fausseApi.ajouterCouts('bea', {
+			couts_7j: {
+				devise: 'EUR',
+				total: 0.9,
+				tarification_complete: true,
+				modeles_sans_tarif: [],
+				par_typologie: {
+					scoring: { appels: 2, tokens_entree: 100, tokens_sortie: 50, tokens_raisonnement: 0, cout: 0.1, modeles: ['modele-a'] },
+					resume: { appels: 3, tokens_entree: 900, tokens_sortie: 300, tokens_raisonnement: 20, cout: 0.8, modeles: ['modele-a'] }
+				}
+			},
+			couts_30j: {
+				devise: 'EUR',
+				total: null,
+				tarification_complete: false,
+				modeles_sans_tarif: ['modele-x'],
+				par_typologie: {
+					scoring: { appels: 5, tokens_entree: 250, tokens_sortie: 120, tokens_raisonnement: 0, cout: null, modeles: ['modele-x'] },
+					tts: { appels: 1, tokens_entree: 0, tokens_sortie: 0, tokens_raisonnement: 0, cout: 0.05, modeles: ['tts-1'], caracteres: 1200 }
+				}
+			}
+		});
+		env.fausseApi.ajouterCouts('cle', {
+			couts_7j: {
+				devise: 'EUR',
+				total: 0.1,
+				tarification_complete: true,
+				modeles_sans_tarif: [],
+				par_typologie: {
+					resume: { appels: 1, tokens_entree: 300, tokens_sortie: 100, tokens_raisonnement: 0, cout: 0.1, modeles: ['modele-b'] }
+				}
+			},
+			couts_30j: {
+				devise: 'EUR',
+				total: 0.2,
+				tarification_complete: true,
+				modeles_sans_tarif: [],
+				par_typologie: {
+					montage: { appels: 1, tokens_entree: 0, tokens_sortie: 0, tokens_raisonnement: 0, cout: 0.2, modeles: ['modele-b'] }
+				}
+			}
+		});
+
+		const data = (await load(evenement(admin, '?onglet=stats'))) as {
+			coutTotalSemaine: number;
+			coutTotal30j: number;
+			deviseSemaine: string | null;
+			devise30j: string | null;
+			modelesSansTarifSemaine: string[];
+			modelesSansTarif30j: string[];
+			repartitionCouts7j: { typologie: string; libelle: string; cout: number }[];
+			repartitionCouts30j: { typologie: string; libelle: string; cout: number }[];
+		};
+
+		// Totaux sur tous les profils ; un total inconnu (tarif partiel) compte 0.
+		expect(data.coutTotalSemaine).toBeCloseTo(1.0);
+		expect(data.coutTotal30j).toBeCloseTo(0.2); // bea à null (tarif partiel), cle à 0,2
+		expect(data.deviseSemaine).toBe('EUR');
+		expect(data.devise30j).toBe('EUR');
+		expect(data.modelesSansTarifSemaine).toEqual([]);
+		expect(data.modelesSansTarif30j).toEqual(['modele-x']);
+
+		// Répartition par poste : les cinq postes sont toujours là, un poste absent vaut 0,
+		// et un coût de poste inconnu (tarif partiel) est compté 0.
+		expect(data.repartitionCouts7j.map((p) => p.libelle)).toEqual(['scoring', 'résumé', 'éphéméride', 'montage', 'synthèse vocale']);
+		const poste7 = (typologie: string) => data.repartitionCouts7j.find((p) => p.typologie === typologie)!;
+		expect(poste7('scoring').cout).toBeCloseTo(0.1);
+		expect(poste7('resume').cout).toBeCloseTo(0.9); // 0,8 de bea + 0,1 de cle
+		expect(poste7('ephemeride').cout).toBe(0);
+		expect(poste7('montage').cout).toBe(0);
+		expect(poste7('tts').cout).toBe(0);
+
+		const poste30 = (typologie: string) => data.repartitionCouts30j.find((p) => p.typologie === typologie)!;
+		expect(poste30('scoring').cout).toBe(0); // coût null de bea, compté 0
+		expect(poste30('resume').cout).toBe(0);
+		expect(poste30('montage').cout).toBeCloseTo(0.2);
+		expect(poste30('tts').cout).toBeCloseTo(0.05);
+
+		const html = rendre(data);
+		expect(html).toContain('Coût total des 7 derniers jours : 1.000000 EUR');
+		expect(html).toContain('Coût total des 30 derniers jours : 0.200000 EUR');
+		expect(html).toContain('Répartition des coûts par poste');
+		expect(html).toContain('synthèse vocale');
+		expect(html).toContain('0.050000 EUR'); // tts sur 30 jours
+		expect(html).toContain('0.200000 EUR'); // montage sur 30 jours
 	});
 
 	it('montre les écoutes et les retours des 7 derniers jours, admin seulement', async () => {

@@ -39,6 +39,20 @@
 	] as const;
 
 	const maxCategories = $derived(Math.max(1, ...data.parCategorie.map((tranche) => tranche.nombre)));
+
+	// Les lignes du tableau des coûts par poste : les postes des deux périodes réunis,
+	// dans l'ordre où le serveur les rend (un poste absent d'une période vaut 0).
+	const postesCouts = $derived.by(() => {
+		const lignes = new Map<string, { libelle: string; cout7j: number; cout30j: number }>();
+		for (const poste of data.repartitionCouts7j) {
+			lignes.set(poste.typologie, { libelle: poste.libelle, cout7j: poste.cout, cout30j: 0 });
+		}
+		for (const poste of data.repartitionCouts30j) {
+			const ligne = lignes.get(poste.typologie) ?? { libelle: poste.libelle, cout7j: 0, cout30j: 0 };
+			lignes.set(poste.typologie, { ...ligne, libelle: poste.libelle, cout30j: poste.cout });
+		}
+		return [...lignes.values()];
+	});
 </script>
 
 <svelte:head>
@@ -204,8 +218,30 @@
 				<span class="attenue">(tarif partiel : {data.modelesSansTarifSemaine.join(', ')})</span>
 			{/if}
 		</li>
+		<li>
+			Coût total des 30 derniers jours : {data.coutTotal30j.toFixed(6)} {data.devise30j ?? ''}
+			{#if data.modelesSansTarif30j.length}
+				<span class="attenue">(tarif partiel : {data.modelesSansTarif30j.join(', ')})</span>
+			{/if}
+		</li>
 	</ul>
 	<p class="attenue">Écoutes et consultations sont celles servies par le site : le lien audio de la lettre quand le réglage d’envoi par lien est activé, et le lecteur des pages des résumés. Hors mesure : l’audio envoyé en pièce jointe, et toute écoute d’un profil sans compte sur le site.</p>
+
+	<h2>Répartition des coûts par poste</h2>
+	<table class="categories">
+		<thead>
+			<tr><th scope="col">Poste</th><th scope="col">7 derniers jours</th><th scope="col">30 derniers jours</th></tr>
+		</thead>
+		<tbody>
+			{#each postesCouts as poste (poste.libelle)}
+				<tr>
+					<td>{poste.libelle}</td>
+					<td>{poste.cout7j.toFixed(6)} {data.deviseSemaine ?? ''}</td>
+					<td>{poste.cout30j.toFixed(6)} {data.devise30j ?? ''}</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
 
 	<h2>Répartition</h2>
 	<div class="camemberts">

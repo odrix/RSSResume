@@ -2,7 +2,7 @@ import { fail } from '@sveltejs/kit';
 
 import { REGIMES, type ResumeProfil, type Securite } from '#lib/profil.js';
 
-import { ErreurApi, type CoutsProfil, type Retour } from '#lib/server/api-resume.js';
+import { ErreurApi, type CoutsPeriode, type CoutsProfil, type Retour } from '#lib/server/api-resume.js';
 
 import { contexte } from '#lib/server/contexte.js';
 
@@ -58,6 +58,24 @@ export interface Tranche {
 	libelle: string;
 	nombre: number;
 }
+
+/** Un poste de dépense agrégé sur tous les profils : la clé API et son libellé français.
+ * Le coût est toujours un nombre : un poste absent ou au tarif inconnu compte 0. */
+export interface PosteCout {
+	typologie: string;
+	libelle: string;
+	cout: number;
+}
+
+// Les postes de dépense, dans l'ordre où ils sont engagés (comme TYPOLOGIES côté API),
+// avec leur libellé affiché (LIBELLE_TYPOLOGIE côté API).
+const LIBELLES_TYPOLOGIES: [string, string][] = [
+	['scoring', 'scoring'],
+	['resume', 'résumé'],
+	['ephemeride', 'éphéméride'],
+	['montage', 'montage'],
+	['tts', 'synthèse vocale']
+];
 
 /** Profils de l'API et comptes du site, réunis par username. Les deux listes peuvent
  * différer : un profil créé à la main côté appli n'a pas de compte, un compte dont l'API a
@@ -191,12 +209,42 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const comptesConfirmes = ctx.comptes.lister().filter((compte) => compte.confirme);
 
 	// Un coût inconnu vaut 0 plutôt qu'un « ? » : mieux que rien, et les quantités ne le comptent pas.
-	const coutsComplets = [...lignes.values()].map((ligne) => ligne.couts7j).filter(
+	const couts7j = [...lignes.values()].map((ligne) => ligne.couts7j).filter(
 		(couts): couts is CoutsProfil['couts_7j'] => couts !== null
 	);
-	const coutTotalSemaine = coutsComplets.reduce((total, couts) => total + (couts.total ?? 0), 0);
-	const deviseSemaine = coutsComplets.find((couts) => couts.devise)?.devise ?? null;
-	const modelesSansTarifSemaine = [...new Set(coutsComplets.flatMap((couts) => couts.modeles_sans_tarif))];
+	const couts30j = [...lignes.values()].map((ligne) => ligne.couts30j).filter(
+		(couts): couts is CoutsProfil['couts_30j'] => couts !== null
+	);
+	const coutTotalSemaine = couts7j.reduce((total, couts) => total + (couts.total ?? 0), 0);
+	const deviseSemaine = couts7j.find((couts) => couts.devise)?.devise ?? null;
+	const modelesSansTarifSemaine = [...new Set(couts7j.flatMap((couts) => couts.modeles_sans_tarif))];
+	const coutTotal30j = couts30j.reduce((total, couts) => total + (couts.total ?? 0), 0);
+	const devise30j = couts30j.find((couts) => couts.devise)?.devise ?? null;
+	const modelesSansTarif30j = [...new Set(couts30j.flatMap((couts) => couts.modeles_sans_tarif))];
+
+	// La répartition par poste additionne les `par_typologie` de chaque profil ; un poste
+	// absent d'un profil compte 0, et un coût inconnu (tarif partiel) vaut 0 comme le total.
+	const repartitionPostes = (periodes: CoutsPeriode[]): PosteCout[] => {
+		const totaux = new Map<string, number>();
+		for (const periode of periodes) {
+			for (const [typologie, poste] of Object.entries(periode.par_typologie ?? {})) {
+				totaux.set(typologie, (totaux.get(typologie) ?? 0) + (poste.cout ?? 0));
+			}
+		}
+		const connus = LIBELLES_TYPOLOGIES.map(([typologie, libelle]) => ({
+			typologie,
+			libelle,
+			cout: totaux.get(typologie) ?? 0
+		}));
+		// Une typologie inconnue de cette version du site est gardée plutôt que perdue.
+		const inconnus = [...totaux.keys()]
+			.filter((typologie) => !LIBELLES_TYPOLOGIES.some(([cle]) => cle === typologie))
+			.sort()
+			.map((typologie) => ({ typologie, libelle: typologie, cout: totaux.get(typologie) ?? 0 }));
+		return [...connus, ...inconnus];
+	};
+	const repartitionCouts7j = repartitionPostes(couts7j);
+	const repartitionCouts30j = repartitionPostes(couts30j);
 
 	const avecProfil = [...lignes.values()].filter((ligne) => ligne.modifieLe !== null);
 
@@ -226,6 +274,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		coutTotalSemaine,
 		deviseSemaine,
 		modelesSansTarifSemaine,
+		coutTotal30j,
+		devise30j,
+		modelesSansTarif30j,
+		repartitionCouts7j,
+		repartitionCouts30j,
 		repartitionProfils,
 		repartitionSecurite,
 		parCategorie,

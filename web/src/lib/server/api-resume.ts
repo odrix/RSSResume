@@ -380,11 +380,27 @@ export class ClientApiResume {
 	}
 }
 
+/** Un poste de dépense (scoring, résumé, éphéméride, montage, synthèse vocale), tel que
+ * l'API le rend dans `par_typologie` : `cout` vaut `null` quand un appel du poste n'est
+ * pas tarifé, et `caracteres` n'est présent que pour la synthèse vocale. */
+export interface CoutsTypologie {
+	appels: number;
+	tokens_entree: number;
+	tokens_sortie: number;
+	tokens_raisonnement: number;
+	cout: number | null;
+	modeles: string[];
+	caracteres?: number;
+}
+
 export interface CoutsPeriode {
 	devise: string;
 	total: number | null;
 	tarification_complete: boolean;
 	modeles_sans_tarif: string[];
+	/** Répartition par poste de dépense, clé = typologie (scoring, resume, ephemeride,
+	 * montage, tts) ; un poste sans appel a un coût de 0, pas une clé absente. */
+	par_typologie: Record<string, CoutsTypologie>;
 }
 
 export interface CoutsProfil {
