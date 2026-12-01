@@ -1,3 +1,6 @@
+import { copyFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { migrer, ouvrirBase } from './base.js';
@@ -180,6 +183,32 @@ describe('Comptes', () => {
 		expect(await comptes.authentifier('autre@example.com', 'une phrase de passe')).not.toBeNull();
 	});
 
+	it('écrit le compte en attente dans le fichier .sqlite principal, pas seulement dans le sidecar -wal', async () => {
+		const dossier = mkdtempSync(join(tmpdir(), 'rssresume-comptes-'));
+		const chemin = join(dossier, 'comptes.sqlite');
+		const base = ouvrirBase(chemin);
+		const comptes = new Comptes(base, EMAIL_ADMIN, new FauxHacheur());
+
+		const cree = await comptes.creer('moi@example.com', 'moi', 'une phrase de passe');
+		expect(cree.confirme).toBe(false);
+		// Le checkpoint de la création a vidé le sidecar : la ligne est dans le .sqlite.
+		expect(statSync(`${chemin}-wal`).size).toBe(0);
+
+		// Redémarrage brutal simulé : le process meurt sans fermer la base, et le sidecar
+		// est perdu. Seul le fichier .sqlite principal, copié à ce moment, est conservé.
+		const copie = join(dossier, 'copie.sqlite');
+		copyFileSync(chemin, copie);
+		base.close();
+		rmSync(`${chemin}-wal`, { force: true });
+		rmSync(`${chemin}-shm`, { force: true });
+
+		// À froid, sur le .sqlite seul : le compte en attente est bien là.
+		const relue = ouvrirBase(copie);
+		const comptesRelus = new Comptes(relue, EMAIL_ADMIN, new FauxHacheur());
+		expect(comptesRelus.parId(cree.id)?.username).toBe('moi');
+		expect(comptesRelus.parEmail('moi@example.com')?.confirme).toBe(false);
+		relue.close();
+	});
 
 });
 
