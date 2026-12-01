@@ -7,9 +7,13 @@
  * appliquée qu'au clic sur le lien qu'elle reçoit, même règle qu'à l'inscription : on ne
  * se connecte qu'avec une adresse dont on a prouvé être le titulaire.
  *
- * Seul le compte du site change. Les adresses qui reçoivent le digest sont celles du
- * profil côté API, et se gèrent dans « Mon profil ».
+ * Le changement d'adresse met aussi à jour les destinataires du digest : à la
+ * confirmation, l'ancienne adresse est remplacée par la nouvelle dans le profil
+ * côté API, si elle y figurait. Les autres adresses du profil sont conservées, et
+ * se gèrent sinon dans « Mon profil ».
  */
+
+import { ErreurApi, type ClientApiResume } from './api-resume.js';
 
 import { CompteExistant, type Comptes, type Utilisateur } from './comptes.js';
 import type { Courrier } from './courrier.js';
@@ -35,7 +39,8 @@ export class Identifiants {
 		private readonly comptes: Comptes,
 		private readonly jetons: JetonsEmail,
 		private readonly sessions: Sessions,
-		private readonly courrier: Courrier
+		private readonly courrier: Courrier,
+		private readonly api: ClientApiResume
 	) {}
 
 	/** Change le mot de passe et ferme les autres sessions du compte ; `jetonSession` est
@@ -93,16 +98,22 @@ export class Identifiants {
 		return email;
 	}
 
-	/** Applique la nouvelle adresse, puis prévient l'ancienne. */
-	async confirmerAdresse(jeton: string): Promise<{ ancienne: string; nouvelle: string }> {
+	/** Applique la nouvelle adresse, met à jour les destinataires du profil côté API,
+	 * puis prévient l'ancienne. `destinatairesARevoir` vaut vrai quand l'API n'a pas
+	 * pu être mise à jour : le compte a changé quand même, la personne revoit les
+	 * destinataires dans « Mon profil ». */
+	async confirmerAdresse(
+		jeton: string
+	): Promise<{ ancienne: string; nouvelle: string; destinatairesARevoir: boolean }> {
 		const lu = this.jetons.lire(jeton);
 		const compte = lu?.objet === 'adresse' ? this.comptes.parId(lu.compteId) : null;
 		if (!lu || !compte?.confirme) throw new ErreurConfirmation(LIEN_INVALIDE);
 		if (compte.email === lu.email) {
 			this.jetons.revoquerTous(compte.id, 'adresse');
-			return { ancienne: lu.email, nouvelle: lu.email };
+			return { ancienne: lu.email, nouvelle: lu.email, destinatairesARevoir: false };
 		}
 		if (!this.jetons.consommer(jeton)) throw new ErreurConfirmation(LIEN_INVALIDE);
+		const ancienne = compte.email;
 		try {
 			this.comptes.changerEmail(compte.id, lu.email);
 		} catch (erreur) {
@@ -112,9 +123,40 @@ export class Identifiants {
 		}
 		// L'adresse a changé : aucun autre lien de changement ne doit pouvoir la déplacer encore.
 		this.jetons.revoquerTous(compte.id, 'adresse');
+		const destinatairesARevoir = await this.#mettreAJourDestinataires(compte.username, ancienne, lu.email);
 		const envoye = await this.courrier.signalerChangementAdresse(compte.username, compte.email, lu.email);
 		if (!envoye) console.error(`Avis de changement d'adresse de ${compte.username} non envoyé.`);
-		return { ancienne: compte.email, nouvelle: lu.email };
+		return { ancienne, nouvelle: lu.email, destinatairesARevoir };
+	}
+
+	/** Remplace l'ancienne adresse par la nouvelle dans les destinataires du profil, si
+	 * l'ancienne y figurait ; les autres sont conservées telles quelles. La nouvelle vient
+	 * d'être prouvée par le lien : elle n'a pas à repasser par la file d'attente de
+	 * `Destinataires`. Un profil absent (404) n'a rien à mettre à jour. Toute autre panne de
+	 * l'API ne défait pas le changement de compte : elle renvoie vrai, pour que la page dise
+	 * de revoir les destinataires dans « Mon profil ». */
+	async #mettreAJourDestinataires(username: string, ancienne: string, nouvelle: string): Promise<boolean> {
+		let profil;
+		try {
+			profil = await this.api.lireProfil(username);
+		} catch (erreur) {
+			if (erreur instanceof ErreurApi && erreur.introuvable) return false;
+			console.error(`Profil de ${username} illisible lors du changement d'adresse :`, erreur);
+			return true;
+		}
+		const ancienneNormalisee = normaliserEmail(ancienne);
+		if (!profil.email.map(normaliserEmail).includes(ancienneNormalisee)) return false;
+		const remplacees = profil.email.map((email) =>
+			normaliserEmail(email) === ancienneNormalisee ? nouvelle : email
+		);
+		try {
+			await this.api.modifierProfil(username, { ...profil, email: remplacees });
+		} catch (erreur) {
+			if (erreur instanceof ErreurApi && erreur.introuvable) return false;
+			console.error(`Destinataires du profil de ${username} non mis à jour lors du changement d'adresse :`, erreur);
+			return true;
+		}
+		return false;
 	}
 
 	async #verifierActuel(utilisateur: Utilisateur, motDePasse: string): Promise<void> {

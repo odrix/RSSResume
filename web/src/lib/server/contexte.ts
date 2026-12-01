@@ -89,7 +89,7 @@ export class Contexte {
 		this.desabonnement = new Desabonnement(this.api);
 		this.retours = new Retours(this.api, this.comptes);
 		this.reinitialisation = new Reinitialisation(this.comptes, this.jetons, this.sessions, courrier, this.api);
-		this.identifiants = new Identifiants(this.comptes, this.jetons, this.sessions, courrier);
+		this.identifiants = new Identifiants(this.comptes, this.jetons, this.sessions, courrier, this.api);
 		this.magicLink = new MagicLink(this.comptes, this.jetons, courrier, base, this.api);
 		this.journeesLues = new JourneesLues(this.api);
 

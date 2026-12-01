@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { ErreurIdentifiants, MOT_DE_PASSE_ACTUEL_INCORRECT } from './identifiants.js';
+import { ClientApiResume } from './api-resume.js';
+import { ErreurIdentifiants, Identifiants, MOT_DE_PASSE_ACTUEL_INCORRECT } from './identifiants.js';
 import { ErreurConfirmation } from './jetons-email.js';
-import { jetonDuLien, monter, ORIGINE } from './outils-test.js';
+import { jetonDuLien, JETON, monter, ORIGINE } from './outils-test.js';
 
 const ACTUEL = 'une phrase de passe';
 const NOUVEAU = 'un tout nouveau mot de passe';
@@ -137,5 +138,79 @@ describe('Identifiants : adresse', () => {
 			ErreurConfirmation
 		);
 		expect(comptes.parId(moi.id)?.email).toBe('moi@example.com');
+	});
+});
+
+describe('Identifiants : destinataires du digest', () => {
+
+	it("remplace l'ancienne adresse par la nouvelle dans le profil, seulement à la confirmation", async () => {
+
+		const { identifiants, comptes, courrier, fausseApi, api, creerConfirme } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+		await api.creerProfil('moi', {
+			profil: 'texte',
+			stack: [],
+			email: ['moi@example.com', 'autre@example.com'],
+			prenom: '',
+			securite: 'exploitant'
+		});
+
+		await identifiants.demanderChangementAdresse(moi, ACTUEL, 'nouvelle@example.com', ORIGINE);
+		// Tant que le lien n'est pas cliqué, le profil garde l'ancienne adresse.
+		expect(fausseApi.profils.get('moi')!.email).toEqual(['moi@example.com', 'autre@example.com']);
+
+		const resultat = await identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte));
+
+		expect(resultat).toMatchObject({
+			ancienne: 'moi@example.com',
+			nouvelle: 'nouvelle@example.com',
+			destinatairesARevoir: false
+		});
+		expect(comptes.parId(moi.id)?.email).toBe('nouvelle@example.com');
+		expect(fausseApi.profils.get('moi')!.email).toEqual(['nouvelle@example.com', 'autre@example.com']);
+	});
+
+	it("conserve les autres destinataires, et n'ajoute pas la nouvelle si l'ancienne n'y était pas", async () => {
+
+		const { identifiants, courrier, fausseApi, api, creerConfirme } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+		await api.creerProfil('moi', {
+			profil: 'texte',
+			stack: [],
+			email: ['autre@example.com'],
+			prenom: '',
+			securite: 'exploitant'
+		});
+
+		await identifiants.demanderChangementAdresse(moi, ACTUEL, 'nouvelle@example.com', ORIGINE);
+		const resultat = await identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte));
+
+		expect(resultat.destinatairesARevoir).toBe(false);
+		expect(fausseApi.profils.get('moi')!.email).toEqual(['autre@example.com']);
+	});
+
+	it("laisse le compte changé quand l'API est indisponible, et le signale", async () => {
+
+		const { comptes, jetons, sessions, courrier, creerConfirme } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+		const apiEnPanne = new ClientApiResume({
+			baseUrl: 'http://api.test/',
+			jeton: JETON,
+			fetch: () => Promise.reject(new Error('réseau coupé'))
+		});
+		const identifiants = new Identifiants(comptes, jetons, sessions, courrier, apiEnPanne);
+
+		await identifiants.demanderChangementAdresse(moi, ACTUEL, 'nouvelle@example.com', ORIGINE);
+		const jeton = jetonDuLien(courrier.envoyes.at(-1)!.texte);
+		const resultat = await identifiants.confirmerAdresse(jeton);
+
+		expect(resultat).toMatchObject({
+			ancienne: 'moi@example.com',
+			nouvelle: 'nouvelle@example.com',
+			destinatairesARevoir: true
+		});
+		expect(comptes.parId(moi.id)?.email).toBe('nouvelle@example.com');
+		// Le lien reste consommé une seule fois, comme avant la panne.
+		await expect(identifiants.confirmerAdresse(jeton)).rejects.toBeInstanceOf(ErreurConfirmation);
 	});
 });
