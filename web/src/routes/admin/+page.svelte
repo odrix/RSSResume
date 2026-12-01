@@ -121,7 +121,7 @@
 					{@const c30 = cout(ligne.couts30j)}
 					{@const par7 = coutParResume(ligne.couts7j, ligne.journees7j)}
 					{@const par30 = coutParResume(ligne.couts30j, ligne.journees30j)}
-					<tr>
+					<tr class:desactive={ligne.desactive}>
 						<td>
 							<strong>{ligne.username}</strong>
 							{#if ligne.prenom}<br /><span class="attenue">{ligne.prenom}</span>{/if}
@@ -178,12 +178,12 @@
 							{#if ligne.emailCompte && !ligne.desactive}
 								<form method="POST" action="?/desactiver" class="suppression">
 									<input type="hidden" name="username" value={ligne.username} />
-									<button type="submit" class="secondaire">Désactiver</button>
+									<button type="submit" class="desactiver">Désactiver</button>
 								</form>
 							{:else if ligne.emailCompte && ligne.desactive}
 								<form method="POST" action="?/reactiver" class="suppression">
 									<input type="hidden" name="username" value={ligne.username} />
-									<button type="submit" class="secondaire">Réactiver</button>
+									<button type="submit" class="reactiver">Réactiver</button>
 								</form>
 							{/if}
 							{#if ligne.emailCompte || ligne.modifieLe !== null}
@@ -379,11 +379,38 @@
 		margin-left: 0.5rem;
 	}
 
-	.suppression .danger {
-		color: var(--texte);
-		background: var(--surface);
-		border: 3px solid var(--bord);
+	/* Ligne d'un profil désactivé : toute la ligne passe en grisé. */
+	tr.desactive {
+		color: var(--attenue);
+	}
+
+	tr.desactive a {
+		color: var(--attenue);
+	}
+
+	/* Boutons d'action en « outlined » : bordure et texte colorés, fond surface. */
+	.suppression button {
 		cursor: pointer;
+		background: var(--surface);
+		border: 3px solid;
+		font: 900 1rem/1 Arial, Helvetica, sans-serif;
+		padding: 0.75rem 1rem;
+		text-transform: uppercase;
+	}
+
+	.suppression .danger {
+		color: var(--erreur);
+		border-color: var(--erreur);
+	}
+
+	.suppression .desactiver {
+		color: #c2410c;
+		border-color: #c2410c;
+	}
+
+	.suppression .reactiver {
+		color: #1d4ed8;
+		border-color: #1d4ed8;
 	}
 
 	.visuellement-cache {
