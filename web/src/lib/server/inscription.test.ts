@@ -1,11 +1,16 @@
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CATALOGUE_DEMO, GABARITS_DEMO } from '../../../mock/faux-api.js';
+import { CATALOGUE_DEMO, FausseApi, GABARITS_DEMO } from '../../../mock/faux-api.js';
 import { PROFIL_PAR_DEFAUT } from '#lib/profil.js';
 import { ClientApiResume } from './api-resume.js';
+import { ouvrirBase } from './base.js';
+import { Comptes } from './comptes.js';
 import { CourrierAbsent, CourrierJournal } from './courrier.js';
 import { Inscription, ErreurInscription, type SaisieInscription } from './inscription.js';
-import { DUREE_JETON_EMAIL_MS, ErreurConfirmation } from './jetons-email.js';
-import { EMAIL_ADMIN, JETON, ORIGINE, jetonDuLien, monter } from './outils-test.js';
+import { DUREE_JETON_EMAIL_MS, ErreurConfirmation, JetonsEmail } from './jetons-email.js';
+import { EMAIL_ADMIN, FauxHacheur, JETON, ORIGINE, jetonDuLien, monter } from './outils-test.js';
 
 const SAISIE: SaisieInscription = {
 	email: 'Moi@Example.com',
@@ -431,5 +436,40 @@ describe('Inscription', () => {
 		await inscription.renvoyer('inconnu@example.com', ORIGINE);
 		await inscription.renvoyer('moi@example.com', ORIGINE);
 		expect(courrier.envoyes).toHaveLength(avant);
+	});
+
+	it("sur une base fichier, garde le compte en attente et son lien dans le .sqlite principal (redémarrage brutal simulé)", async () => {
+		// Base fichier, pas :memory: : le sidecar -wal existe vraiment.
+		const dossier = mkdtempSync(join(tmpdir(), 'rssresume-inscription-'));
+		const chemin = join(dossier, 'comptes.sqlite');
+		const base = ouvrirBase(chemin);
+		const comptes = new Comptes(base, EMAIL_ADMIN, new FauxHacheur());
+		const jetons = new JetonsEmail(base);
+		const fausseApi = new FausseApi(JETON);
+		const api = new ClientApiResume({ baseUrl: 'http://api.test/', jeton: JETON, fetch: fausseApi.traiter });
+		const courrier = new CourrierJournal(EMAIL_ADMIN, false);
+		const inscription = new Inscription(comptes, jetons, api, courrier);
+
+		await inscription.inscrire(SAISIE, ORIGINE);
+		const jeton = jetonDuLien(courrier.envoyes[0].texte);
+
+		// Redémarrage brutal simulé : le process meurt sans fermer la base, et le sidecar
+		// -wal est perdu. Seul le fichier .sqlite principal, copié à ce moment, est conservé.
+		const copie = join(dossier, 'copie.sqlite');
+		copyFileSync(chemin, copie);
+		base.close();
+		rmSync(`${chemin}-wal`, { force: true });
+		rmSync(`${chemin}-shm`, { force: true });
+
+		// À froid, sur le .sqlite seul : le compte en attente est là, et le lien reçu
+		// confirme toujours le compte.
+		const baseRelue = ouvrirBase(copie);
+		const comptesRelus = new Comptes(baseRelue, EMAIL_ADMIN, new FauxHacheur());
+		const inscriptionRelue = new Inscription(comptesRelus, new JetonsEmail(baseRelue), api, courrier);
+		expect(comptesRelus.parEmail('moi@example.com')?.confirme).toBe(false);
+		const confirme = await inscriptionRelue.confirmer(jeton, ORIGINE);
+		expect(confirme.confirme).toBe(true);
+		expect(fausseApi.profils.has('moi')).toBe(true);
+		baseRelue.close();
 	});
 });

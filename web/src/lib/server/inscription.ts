@@ -111,6 +111,10 @@ export class Inscription {
 				"L'email de confirmation n'a pas pu être envoyé. Réessayez dans quelques minutes."
 			);
 		}
+		// Le jeton du lien vient d'être écrit après le compte : un checkpoint le met lui
+		// aussi dans le fichier `.sqlite` principal, sinon un redémarrage brutal entre
+		// l'inscription et le clic laisserait le lien reçu pour un jeton disparu.
+		this.comptes.checkpoint();
 		return utilisateur;
 	}
 

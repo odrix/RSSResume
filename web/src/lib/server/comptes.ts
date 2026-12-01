@@ -136,6 +136,7 @@ export class Comptes {
 		brouillon: Brouillon = { profil: '', prenom: '', gabarit: null }
 	): Promise<Utilisateur> {
 		const empreinte = motDePasse ? await this.hacheur.hacher(motDePasse) : null;
+		let id: number;
 		try {
 			const resultat = this.base
 				.prepare(
@@ -151,13 +152,30 @@ export class Comptes {
 					brouillon.prenom,
 					brouillon.gabarit ? JSON.stringify(brouillon.gabarit) : null
 				);
-			return this.parId(Number(resultat.lastInsertRowid))!;
+			id = Number(resultat.lastInsertRowid);
 		} catch (erreur) {
 			// Une course entre deux inscriptions : la contrainte UNIQUE tranche.
 			const conflit = this.conflit(email, username);
 			if (conflit) throw conflit;
 			throw erreur;
 		}
+		// Un compte en attente doit exister dans le fichier `.sqlite` principal dès sa
+		// création, pas seulement dans le sidecar `-wal`.
+		this.checkpoint();
+		return this.parId(id)!;
+	}
+
+	/** Écrit le contenu du sidecar `-wal` dans le fichier `.sqlite` principal, puis le
+	 * tronque. En mode WAL, une écriture n'atterrit que dans le sidecar jusqu'au prochain
+	 * checkpoint automatique : un redémarrage brutal, un rebuild du conteneur ou une perte
+	 * du sidecar avant ce checkpoint perdrait alors ce qui vient d'être écrit (un compte en
+	 * attente, le jeton de son lien de confirmation). Sur une base `:memory:` (tests), la
+	 * pragma est un no-op.
+	 *
+	 * Best effort : si un autre lecteur bloque le checkpoint, la pragma ne lève pas
+	 * d'erreur, elle repart au prochain checkpoint automatique. */
+	checkpoint(): void {
+		this.base.exec('PRAGMA wal_checkpoint(TRUNCATE);');
 	}
 
 	brouillon(id: number): Brouillon {
