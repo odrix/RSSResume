@@ -116,8 +116,10 @@ export function mp3Silencieux(secondes) {
 
 /** Les coûts d'un profil sans journal de dépenses : zéro, tarification complète. */
 function coutsVides() {
-	const periode = { devise: 'EUR', total: 0, tarification_complete: true, modeles_sans_tarif: [] };
-	return { couts_7j: periode, couts_30j: { ...periode } };
+	const posteVide = { appels: 0, tokens_entree: 0, tokens_sortie: 0, tokens_raisonnement: 0, cout: 0, modeles: [] };
+	const parTypologie = Object.fromEntries(['scoring', 'resume', 'ephemeride', 'montage', 'tts'].map((t) => [t, { ...posteVide }]));
+	const periode = { devise: 'EUR', total: 0, tarification_complete: true, modeles_sans_tarif: [], par_typologie: parTypologie };
+	return { couts_7j: periode, couts_30j: { ...periode, par_typologie: { ...parTypologie } } };
 }
 
 /**
@@ -361,7 +363,7 @@ export class FausseApi {
 
 	/**
 	 * Les coûts servis pour `username` par `GET .../couts` : `{ couts_7j, couts_30j }`,
-	 * chacun `{ devise, total, tarification_complete, modeles_sans_tarif }`.
+	 * chacun `{ devise, total, tarification_complete, modeles_sans_tarif, par_typologie }`.
 	 * @param {string} username
 	 * @param {{ couts_7j: object, couts_30j: object }} couts
 	 */
