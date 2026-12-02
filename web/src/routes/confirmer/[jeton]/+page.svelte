@@ -12,6 +12,12 @@
 
 {#if form && 'confirme' in form}
 	<p class="message succes" role="status">{form.confirme}</p>
+	{#if 'destinatairesARevoir' in form && form.destinatairesARevoir}
+		<p class="message erreur" role="alert">
+			Les destinataires du digest n'ont pas pu être mis à jour automatiquement : revoyez-les dans
+			<a href="/profil">Mon profil</a>.
+		</p>
+	{/if}
 {:else if form && 'message' in form}
 	<p class="message erreur" role="alert">{form.message}</p>
 {:else if data.invalide}

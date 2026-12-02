@@ -7,11 +7,18 @@
  * appliquée qu'au clic sur le lien qu'elle reçoit, même règle qu'à l'inscription : on ne
  * se connecte qu'avec une adresse dont on a prouvé être le titulaire.
  *
- * Seul le compte du site change. Les adresses qui reçoivent le digest sont celles du
- * profil côté API, et se gèrent dans « Mon profil ».
+ * Le changement d'adresse met aussi à jour les destinataires du digest : à la
+ * confirmation, l'ancienne adresse est retirée du profil côté API si elle y figurait,
+ * et la nouvelle y est proposée — elle n'y entre qu'après le clic sur le lien de
+ * confirmation envoyé à cette adresse, comme toute adresse de « Mon profil ». Les
+ * autres adresses du profil sont conservées.
  */
 
+import { ErreurApi, type ClientApiResume } from './api-resume.js';
+
 import { CompteExistant, type Comptes, type Utilisateur } from './comptes.js';
+
+import type { Destinataires } from './destinataires.js';
 import type { Courrier } from './courrier.js';
 import { ErreurConfirmation, LIEN_INVALIDE, lienConfirmation, type JetonsEmail } from './jetons-email.js';
 import type { Sessions } from './sessions.js';
@@ -35,7 +42,9 @@ export class Identifiants {
 		private readonly comptes: Comptes,
 		private readonly jetons: JetonsEmail,
 		private readonly sessions: Sessions,
-		private readonly courrier: Courrier
+		private readonly courrier: Courrier,
+		private readonly api: ClientApiResume,
+		private readonly destinataires: Destinataires
 	) {}
 
 	/** Change le mot de passe et ferme les autres sessions du compte ; `jetonSession` est
@@ -93,16 +102,24 @@ export class Identifiants {
 		return email;
 	}
 
-	/** Applique la nouvelle adresse, puis prévient l'ancienne. */
-	async confirmerAdresse(jeton: string): Promise<{ ancienne: string; nouvelle: string }> {
+	/** Applique la nouvelle adresse, met à jour les destinataires du profil côté API,
+	 * puis prévient l'ancienne. `destinatairesARevoir` vaut vrai quand l'API n'a pas
+	 * pu être mise à jour : le compte a changé quand même, la personne revoit les
+	 * destinataires dans « Mon profil ». `destinatairePropose` vaut vrai quand la
+	 * nouvelle adresse a été mise en attente de confirmation de destinataire. */
+	async confirmerAdresse(
+		jeton: string,
+		origine: string
+	): Promise<{ ancienne: string; nouvelle: string; destinatairesARevoir: boolean; destinatairePropose: boolean }> {
 		const lu = this.jetons.lire(jeton);
 		const compte = lu?.objet === 'adresse' ? this.comptes.parId(lu.compteId) : null;
 		if (!lu || !compte?.confirme) throw new ErreurConfirmation(LIEN_INVALIDE);
 		if (compte.email === lu.email) {
 			this.jetons.revoquerTous(compte.id, 'adresse');
-			return { ancienne: lu.email, nouvelle: lu.email };
+			return { ancienne: lu.email, nouvelle: lu.email, destinatairesARevoir: false, destinatairePropose: false };
 		}
 		if (!this.jetons.consommer(jeton)) throw new ErreurConfirmation(LIEN_INVALIDE);
+		const ancienne = compte.email;
 		try {
 			this.comptes.changerEmail(compte.id, lu.email);
 		} catch (erreur) {
@@ -112,9 +129,58 @@ export class Identifiants {
 		}
 		// L'adresse a changé : aucun autre lien de changement ne doit pouvoir la déplacer encore.
 		this.jetons.revoquerTous(compte.id, 'adresse');
+		const { aRevoir, propose } = await this.#mettreAJourDestinataires(compte, ancienne, lu.email, origine);
 		const envoye = await this.courrier.signalerChangementAdresse(compte.username, compte.email, lu.email);
 		if (!envoye) console.error(`Avis de changement d'adresse de ${compte.username} non envoyé.`);
-		return { ancienne: compte.email, nouvelle: lu.email };
+		return { ancienne, nouvelle: lu.email, destinatairesARevoir: aRevoir, destinatairePropose: propose };
+	}
+
+	/** Retire l'ancienne adresse des destinataires du profil si elle y figurait, et propose
+	 * la nouvelle par un mail de confirmation : elle n'est prise en compte qu'au clic sur ce
+	 * lien, comme toute adresse ajoutée dans « Mon profil ». La liste écrite est dédoublonnée
+	 * (comparaison normalisée). Un profil absent (404) n'a rien à mettre à jour. Toute autre
+	 * panne de l'API ne défait pas le changement de compte : `aRevoir` vaut vrai, pour que la
+	 * page dise de revoir les destinataires dans « Mon profil ». */
+	async #mettreAJourDestinataires(
+		compte: Utilisateur,
+		ancienne: string,
+		nouvelle: string,
+		origine: string
+	): Promise<{ aRevoir: boolean; propose: boolean }> {
+		let profil;
+		try {
+			profil = await this.api.lireProfil(compte.username);
+		} catch (erreur) {
+			if (erreur instanceof ErreurApi && erreur.introuvable) return { aRevoir: false, propose: false };
+			console.error(`Profil de ${compte.username} illisible lors du changement d'adresse :`, erreur);
+			return { aRevoir: true, propose: false };
+		}
+		const ancienneNormalisee = normaliserEmail(ancienne);
+		const nouvelleNormalisee = normaliserEmail(nouvelle);
+		const emails = profil.email.map(normaliserEmail);
+		// L'ancienne n'était pas destinataire : la nouvelle n'y entre pas pour autant.
+		if (!emails.includes(ancienneNormalisee)) return { aRevoir: false, propose: false };
+		const dejaDestinataire = emails.includes(nouvelleNormalisee);
+		// Retire l'ancienne et dédoublonne : la nouvelle déjà présente n'apparaît qu'une fois.
+		const vus = new Set<string>();
+		const restantes = profil.email.filter((email) => {
+			const normalise = normaliserEmail(email);
+			if (normalise === ancienneNormalisee || vus.has(normalise)) return false;
+			vus.add(normalise);
+			return true;
+		});
+		try {
+			await this.api.modifierProfil(compte.username, { ...profil, email: restantes });
+		} catch (erreur) {
+			if (erreur instanceof ErreurApi && erreur.introuvable) return { aRevoir: false, propose: false };
+			console.error(`Destinataires du profil de ${compte.username} non mis à jour lors du changement d'adresse :`, erreur);
+			return { aRevoir: true, propose: false };
+		}
+		// Déjà destinataire prouvée : rien à confirmer de plus.
+		if (dejaDestinataire) return { aRevoir: false, propose: false };
+		const envoye = await this.destinataires.proposerEnAttente(compte, nouvelle, origine);
+		if (!envoye) console.error(`Lien de confirmation de destinataire non envoyé à ${nouvelle} (${compte.username}).`);
+		return { aRevoir: false, propose: envoye };
 	}
 
 	async #verifierActuel(utilisateur: Utilisateur, motDePasse: string): Promise<void> {

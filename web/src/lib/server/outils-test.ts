@@ -78,7 +78,7 @@ export function monter(maintenant: () => number = Date.now) {
 	const desabonnement = new Desabonnement(api);
 	const retours = new Retours(api, comptes);
 	const reinitialisation = new Reinitialisation(comptes, jetons, sessions, courrier, api);
-	const identifiants = new Identifiants(comptes, jetons, sessions, courrier);
+	const identifiants = new Identifiants(comptes, jetons, sessions, courrier, api, destinataires);
 	const magicLink = new MagicLink(comptes, jetons, courrier, base, api, maintenant);
 	const journeesLues = new JourneesLues(api);
 	const relaisAudio = new RelaisAudio(api, comptes);
