@@ -3,6 +3,7 @@
  * BL-021 — Tests d'acceptation automatisables localement.
  * Usage : php test_ssrf.php   (exit 0 = tous les cas passent)
  *
+ * af_ssrf_fetch() retourne un array en cas de succès, false en cas de refus.
  * La redirection vers une adresse privée se teste en acceptation manuelle
  * (ex. un article dont l'URL redirige vers http://169.254.169.254/), voir README.
  */
@@ -22,12 +23,11 @@ $casRefuses = [
     'gopher://127.0.0.1:6379/_INFO',
 ];
 foreach ($casRefuses as $url) {
-    try {
-        af_ssrf_fetch($url);
+    if (af_ssrf_fetch($url) === false) {
+        echo "OK (refusé): $url\n";
+    } else {
         echo "ÉCHEC (accepté à tort): $url\n";
         $ok = false;
-    } catch (RuntimeException $e) {
-        echo "OK (refusé): $url — {$e->getMessage()}\n";
     }
 }
 

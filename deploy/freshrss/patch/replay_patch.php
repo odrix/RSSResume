@@ -1,20 +1,21 @@
 <?php
 /**
- * BL-021 — Rejoue le patch SSRF sur le vendor de freshrss-af-readability.
+ * BL-021 — Rejoue le patch SSRF sur extension.php de freshrss-af-readability (v0.6).
  *
  * Usage :
- *   php replay_patch.php /chemin/vers/freshrss/data/extensions/freshrss-af-readability/vendor/readability.php
+ *   php replay_patch.php /var/www/FreshRSS/extensions/af-readability/extension.php
  *
- * Effet : remplace le corps de `function extractContent(...)` par un appel à
- * `af_ssrf_fetch()` et injecte les helpers SSRF (ssrf_fetch.php, situé à côté
- * de ce script). Sauvegarde l'original en `<cible>.bak-bl021`.
- * Idempotent : ne fait rien si le marqueur AF_SSRF_PATCH est déjà présent.
+ * Effet : dans la méthode extractContent(), remplace le bloc cURL naïf
+ * (CURLOPT_FOLLOWLOCATION sans filtrage d'IP) par un appel à af_ssrf_fetch(),
+ * et injecte les helpers SSRF (ssrf_fetch.php, à côté de ce script).
+ * Le bloc remplacé va de '$ch = curl_init();' à la ligne 'CURLINFO_RESPONSE_CODE'.
+ * Sauvegarde l'original en '<cible>.bak-bl021'. Idempotent (marqueur AF_SSRF_PATCH).
  *
- * À rejouer après chaque mise à jour de l'extension (composer update, etc.).
+ * À rejouer après chaque mise à jour de l'extension.
  */
 
 if ($argc < 2) {
-    fwrite(STDERR, "Usage: php replay_patch.php <vendor/readability.php>\n");
+    fwrite(STDERR, "Usage: php replay_patch.php <extension.php>\n");
     exit(1);
 }
 $cible = $argv[1];
@@ -33,43 +34,38 @@ if (strpos($src, 'AF_SSRF_PATCH') !== false) {
     exit(0);
 }
 
-// 1. Localiser `function extractContent` et la fin de son corps (accolades équilibrées).
-$pos = strpos($src, 'function extractContent');
-if ($pos === false) {
-    fwrite(STDERR, "function extractContent introuvable dans $cible — patch manuel nécessaire, voir README.\n");
+// 1. Localiser le bloc cURL à remplacer : de '$ch = curl_init();' à 'CURLINFO_RESPONSE_CODE'.
+$debut = strpos($src, '$ch = curl_init();');
+if ($debut === false) {
+    fwrite(STDERR, "Marqueur '\$ch = curl_init();' introuvable dans $cible — patch manuel nécessaire, voir README.\n");
     exit(2);
 }
-$ouv = strpos($src, '{', $pos);
-if ($ouv === false) {
-    fwrite(STDERR, "Accolade ouvrante introuvable après extractContent.\n");
+$fin = strpos($src, 'CURLINFO_RESPONSE_CODE', $debut);
+if ($fin === false) {
+    fwrite(STDERR, "Marqueur 'CURLINFO_RESPONSE_CODE' introuvable après le bloc cURL.\n");
     exit(2);
 }
-$prof = 0;
-$fin = -1;
-$len = strlen($src);
-for ($i = $ouv; $i < $len; $i++) {
-    $c = $src[$i];
-    if ($c === '{') {
-        $prof++;
-    } elseif ($c === '}') {
-        $prof--;
-        if ($prof === 0) {
-            $fin = $i;
-            break;
-        }
-    }
-}
-if ($fin === -1) {
-    fwrite(STDERR, "Fin de la fonction extractContent introuvable.\n");
-    exit(2);
+// Fin de la ligne contenant le marqueur de fin.
+$finLigne = strpos($src, "\n", $fin);
+if ($finLigne === false) {
+    $finLigne = strlen($src);
 }
 
-// 2. Remplacer le corps par un appel à la version durcie (signature conservée).
-$signature = substr($src, $pos, $ouv - $pos);
-$nouvelleFonction = $signature . "{ return af_ssrf_fetch(\$url); }";
-$src = substr($src, 0, $pos) . $nouvelleFonction . substr($src, $fin + 1);
+// 2. Bloc de remplacement (mêmes tabulations que le fichier cible).
+$remplacement = <<<'PHP'
+		$fetch = af_ssrf_fetch($url);
+		if (false === $fetch) {
+			return false;
+		}
+		$url = $fetch['effectiveUrl'] ?: $url;
+		$contentType = is_string($fetch['contentType']) ? $fetch['contentType'] : '';
+		$httpCode = (int) $fetch['code'];
+		$response = $fetch['body'];
+PHP;
 
-// 3. Injecter les helpers SSRF à la fin du fichier (déjà dans un bloc <?php).
+$src = substr($src, 0, $debut) . $remplacement . substr($src, $finLigne);
+
+// 3. Injecter les helpers SSRF à la fin du fichier (déjà dans un bloc PHP).
 $helpers = file_get_contents(__DIR__ . '/ssrf_fetch.php');
 if ($helpers === false) {
     fwrite(STDERR, 'ssrf_fetch.php introuvable à côté de replay_patch.php' . "\n");

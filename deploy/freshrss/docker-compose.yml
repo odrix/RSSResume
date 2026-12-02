@@ -47,15 +47,15 @@ services:
         for f in replay_patch.php ssrf_fetch.php test_ssrf.php; do
           dl "$$PATCH_BASE/$$f" "$$PATCH/$$f"
         done
-        if [ ! -f "$$EXT/vendor/readability.php" ]; then
+        if [ ! -f "$$EXT/extension.php" ]; then
           echo 'installation de l extension (BL-020)'
           dl "https://github.com/Niehztog/freshrss-af-readability/archive/$$AF_REF.tar.gz" /tmp/ext.tar.gz
           tar xzf /tmp/ext.tar.gz -C /tmp
           mv /tmp/freshrss-af-readability-* "$$EXT"
         fi
-        php "$$PATCH/replay_patch.php" "$$EXT/vendor/readability.php"
+        php "$$PATCH/replay_patch.php" "$$EXT/extension.php"
         php "$$PATCH/test_ssrf.php"
-        php -l "$$EXT/vendor/readability.php"
+        php -l "$$EXT/extension.php"
         echo 'BL-020/BL-021 OK'
 
 volumes:

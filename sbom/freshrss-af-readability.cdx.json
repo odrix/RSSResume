@@ -7,27 +7,27 @@
       "type": "application",
       "name": "freshrss-af-readability",
       "version": "0.6",
-      "description": "Extension FreshRSS Niehztog/freshrss-af-readability (commit épinglé 082472c34368a564ee7efdde29124ff68b021903), installée par BL-020. Son vendor est patché contre la SSRF par BL-021 (voir deploy/freshrss/patch/)."
+      "description": "Extension FreshRSS Niehztog/freshrss-af-readability (commit épinglé 082472c34368a564ee7efdde29124ff68b021903), installée par BL-020. extension.php est patché contre la SSRF par BL-021 (voir deploy/freshrss/patch/)."
     }
   },
   "components": [
     {
       "type": "library",
-      "name": "readability.php (fork j0k3r/php-readability)",
+      "name": "extension.php (Af_ReadabilityExtension, code propre)",
       "scope": "required",
-      "description": "vendor/readability.php de l'extension v0.6 — extractContent() patché par BL-021 (deploy/freshrss/patch/)."
+      "description": "extension.php de l'extension v0.6 — extractContent() (extension.php) patché par BL-021 (deploy/freshrss/patch/)."
     },
     {
       "type": "library",
       "name": "masterminds/html5",
       "scope": "required",
-      "description": "Parser HTML utilisé par readability.php. Version exacte : composer.lock de l'extension (commit épinglé ci-dessus)."
+      "description": "Parser HTML utilisé par l'extension. Version exacte : composer.lock de l'extension (commit épinglé ci-dessus)."
     },
     {
       "type": "library",
       "name": "league/uri",
       "scope": "required",
-      "description": "Manipulation d'URL utilisée par readability.php. Version exacte : composer.lock de l'extension (commit épinglé ci-dessus)."
+      "description": "Manipulation d'URL utilisée par l'extension. Version exacte : composer.lock de l'extension (commit épinglé ci-dessus)."
     }
   ]
 }

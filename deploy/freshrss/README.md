@@ -8,7 +8,7 @@ one-shot `af-readability-bootstrap` qui, **à chaque redéploiement** (`up -d`) 
    reste « en dur » dans Dokploy ;
 2. installe l'extension `Niehztog/freshrss-af-readability` dans le volume
    `freshssext` si elle n'y est pas (BL-020) ;
-3. applique le patch SSRF sur `vendor/readability.php` (idempotent, sauvegarde
+3. applique le patch SSRF sur `extension.php` (idempotent, sauvegarde
    `.bak-bl021`) et joue les tests d'acceptation (`test_ssrf.php`, puis `php -l`).
 
 Le service s'arrête ensuite (`restart: "no"`) ; il apparaîtra « exited » dans
@@ -39,7 +39,7 @@ la stack dans Dokploy, soit à la main sur le VPS :
 docker compose up af-readability-bootstrap   # rejoué, idempotent
 # ou directement dans le conteneur :
 docker exec <conteneur-freshrss> php /tmp/af-patch/replay_patch.php \
-  /var/www/FreshRSS/extensions/af-readability/vendor/readability.php
+  /var/www/FreshRSS/extensions/af-readability/extension.php
 ```
 
 ## Alternative si le repo passait en privé
