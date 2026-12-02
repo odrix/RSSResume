@@ -1,0 +1,65 @@
+# FreshRSS + bootstrap one-shot de l'extension af_readability (BL-020) et de son
+# patch SSRF (BL-021). À coller dans Dokploy à la place du compose actuel.
+#
+# Le service `af-readability-bootstrap` tourne à chaque `docker compose up -d`
+# (donc à chaque redéploiement Dokploy), puis s'arrête (restart: "no") :
+#   1. télécharge le patch BL-021 depuis odrix/RSSResume (branche main, public) ;
+#   2. installe l'extension si absente du volume `freshssext` ;
+#   3. applique le patch (idempotent) et lance les tests d'acceptation.
+# Prérequis : le dossier deploy/freshrss/patch/ doit être commité et poussé
+# sur main de odrix/RSSResume (raw.githubusercontent.com le sert alors).
+services:
+  freshrss:
+    image: freshrss/freshrss:1.31.0-alpine
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Paris
+      CRONMIN: 3,33
+    volumes:
+      - freshrssdata:/var/www/FreshRSS/data
+      - freshssext:/var/www/FreshRSS/extensions
+    networks:
+      - dokploy-network
+
+  af-readability-bootstrap:
+    image: freshrss/freshrss:1.31.0-alpine
+    restart: "no"
+    depends_on:
+      freshrss:
+        condition: service_started
+    volumes:
+      - freshssext:/var/www/FreshRSS/extensions
+    networks:
+      - dokploy-network
+    environment:
+      # Version épinglée de l'extension (v0.6) : ne PAS repasser à HEAD, voir README.
+      AF_REF: "082472c34368a564ee7efdde29124ff68b021903"
+      PATCH_BASE: https://raw.githubusercontent.com/odrix/RSSResume/main/deploy/freshrss/patch
+    command: >
+      sh -c "
+      set -e;
+      dl() { if command -v curl >/dev/null 2>&1; then curl -fsSL \"\$1\" -o \"\$2\"; else wget -qO \"\$2\" \"\$1\"; fi; };
+      EXT=/var/www/FreshRSS/extensions/af-readability;
+      PATCH=/tmp/af-patch; mkdir -p \"\$PATCH\";
+      for f in replay_patch.php ssrf_fetch.php test_ssrf.php; do
+        dl \"\$PATCH_BASE/\$f\" \"\$PATCH/\$f\";
+      done;
+      if [ ! -f \"\$EXT/vendor/readability.php\" ]; then
+        echo 'installation de l extension (BL-020)';
+        dl \"https://github.com/Niehztog/freshrss-af-readability/archive/\$AF_REF.tar.gz\" /tmp/ext.tar.gz;
+        tar xzf /tmp/ext.tar.gz -C /tmp;
+        mv /tmp/freshrss-af-readability-* \"\$EXT\";
+      fi;
+      php \"\$PATCH/replay_patch.php\" \"\$EXT/vendor/readability.php\" &&
+      php \"\$PATCH/test_ssrf.php\" &&
+      php -l \"\$EXT/vendor/readability.php\" &&
+      echo 'BL-020/BL-021 OK';
+      "
+
+volumes:
+  freshrssdata:
+  freshssext:
+
+networks:
+  dokploy-network:
+    external: true
