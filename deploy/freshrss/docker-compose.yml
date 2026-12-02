@@ -59,8 +59,14 @@ services:
         echo 'BL-020/BL-021 OK'
 
 volumes:
+  # Volumes EXTERNES : noms réels existants sur le VPS (données historiques).
+  # Ne jamais les recréer vides ni faire `down -v`.
   freshrssdata:
+    external: true
+    name: freshrss_data
   freshssext:
+    external: true
+    name: freshrss_ext
 
 networks:
   dokploy-network:
