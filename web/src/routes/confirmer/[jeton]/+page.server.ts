@@ -26,8 +26,16 @@ export const actions: Actions = {
 				return { confirme: `${email} recevra désormais le résumé quotidien.` };
 			}
 			if (lu?.objet === 'adresse') {
-				const { nouvelle, destinatairesARevoir } = await ctx.identifiants.confirmerAdresse(params.jeton);
-				return { confirme: `Votre compte se connecte désormais avec ${nouvelle}.`, destinatairesARevoir };
+				const { nouvelle, destinatairesARevoir, destinatairePropose } = await ctx.identifiants.confirmerAdresse(
+					params.jeton,
+					url.origin
+				);
+				return {
+					confirme:
+						`Votre compte se connecte désormais avec ${nouvelle}.` +
+						(destinatairePropose ? ` Un lien de confirmation vient d'être envoyé à ${nouvelle} pour qu'elle reçoive le digest.` : ''),
+					destinatairesARevoir
+				};
 			}
 			await ctx.inscription.confirmer(params.jeton, url.origin);
 		} catch (erreur) {

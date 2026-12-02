@@ -57,6 +57,22 @@ export class Destinataires {
 		return lignes.map((ligne) => ligne.email);
 	}
 
+	/** Met une adresse en attente de confirmation, sans toucher au profil : pour le changement
+	 * d'adresse du compte, où la nouvelle adresse ne reçoit le digest qu'après avoir cliqué
+	 * le lien envoyé ici, comme toute adresse ajoutée dans « Mon profil ». */
+	async proposerEnAttente(utilisateur: Utilisateur, email: string, origine: string): Promise<boolean> {
+		this.base
+			.prepare('INSERT OR IGNORE INTO destinataires_en_attente (compte_id, email) VALUES (?, ?)')
+			.run(utilisateur.id, email);
+		const jeton = this.jetons.emettre(utilisateur.id, email, 'destinataire');
+		this.limiteEnvois.noter(String(utilisateur.id));
+		return await this.courrier.confirmerDestinataire(
+			utilisateur.username,
+			email,
+			lienConfirmation(origine, jeton)
+		);
+	}
+
 	/** Enregistre le profil : les adresses déjà prouvées partent à l'API, les nouvelles
 	 * reçoivent un lien, celles qui ont disparu de la saisie sont retirées. */
 	async enregistrerProfil(

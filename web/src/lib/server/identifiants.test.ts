@@ -71,7 +71,7 @@ describe('Identifiants : adresse', () => {
 		const lien = courrier.envoyes.at(-1)!;
 		expect(lien.destinataire).toBe('nouvelle@example.com');
 
-		const { nouvelle } = await identifiants.confirmerAdresse(jetonDuLien(lien.texte));
+		const { nouvelle } = await identifiants.confirmerAdresse(jetonDuLien(lien.texte), ORIGINE);
 		expect(nouvelle).toBe('nouvelle@example.com');
 		expect(comptes.parId(moi.id)?.email).toBe('nouvelle@example.com');
 		expect(await comptes.authentifier('nouvelle@example.com', ACTUEL)).not.toBeNull();
@@ -80,7 +80,7 @@ describe('Identifiants : adresse', () => {
 			sujet: 'RSSResume : adresse du compte modifiée'
 		});
 		// Le lien ne sert qu'une fois.
-		await expect(identifiants.confirmerAdresse(jetonDuLien(lien.texte))).rejects.toBeInstanceOf(ErreurConfirmation);
+		await expect(identifiants.confirmerAdresse(jetonDuLien(lien.texte), ORIGINE)).rejects.toBeInstanceOf(ErreurConfirmation);
 	});
 
 	it('une adresse mal tapée puis corrigée ne garde pas son lien', async () => {
@@ -91,10 +91,10 @@ describe('Identifiants : adresse', () => {
 		const fautif = jetonDuLien(courrier.envoyes.at(-1)!.texte);
 		await identifiants.demanderChangementAdresse(moi, ACTUEL, 'bonne@example.com', ORIGINE);
 		const bon = jetonDuLien(courrier.envoyes.at(-1)!.texte);
-		await expect(identifiants.confirmerAdresse(fautif)).rejects.toBeInstanceOf(ErreurConfirmation);
+		await expect(identifiants.confirmerAdresse(fautif, ORIGINE)).rejects.toBeInstanceOf(ErreurConfirmation);
 
-		await identifiants.confirmerAdresse(bon);
-		await expect(identifiants.confirmerAdresse(fautif)).rejects.toBeInstanceOf(ErreurConfirmation);
+		await identifiants.confirmerAdresse(bon, ORIGINE);
+		await expect(identifiants.confirmerAdresse(fautif, ORIGINE)).rejects.toBeInstanceOf(ErreurConfirmation);
 		expect(comptes.parId(moi.id)?.email).toBe('bonne@example.com');
 	});
 
@@ -104,7 +104,7 @@ describe('Identifiants : adresse', () => {
 		await identifiants.demanderChangementAdresse(moi, ACTUEL, 'nouvelle@example.com', ORIGINE);
 		// Un lien vers une autre adresse, émis par une version antérieure du site.
 		const reste = jetons.emettre(moi.id, 'inconnu@example.com', 'adresse');
-		await identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte));
+		await identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte), ORIGINE);
 		expect(jetons.lire(reste)).toBeNull();
 	});
 
@@ -128,24 +128,36 @@ describe('Identifiants : adresse', () => {
 		}
 	});
 
-	it("refuse la confirmation quand l'adresse a été prise entre-temps", async () => {
-		const { identifiants, comptes, courrier, creerConfirme } = monter();
+	it("refuse la confirmation quand l'adresse a été prise entre-temps, sans toucher aux destinataires", async () => {
+		const { identifiants, comptes, courrier, fausseApi, api, destinataires, creerConfirme } = monter();
 		const moi = await creerConfirme('moi@example.com', 'moi');
 		await identifiants.demanderChangementAdresse(moi, ACTUEL, 'nouvelle@example.com', ORIGINE);
+		await api.creerProfil('moi', {
+			profil: 'texte',
+			stack: [],
+			email: ['moi@example.com'],
+			prenom: '',
+			securite: 'exploitant'
+		});
+
 		await creerConfirme('nouvelle@example.com', 'rapide');
 
-		await expect(identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte))).rejects.toBeInstanceOf(
+		await expect(identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte), ORIGINE)).rejects.toBeInstanceOf(
 			ErreurConfirmation
 		);
 		expect(comptes.parId(moi.id)?.email).toBe('moi@example.com');
+		// Le refus a lieu avant toute mise à jour : profil intact, rien en attente, pas de second lien à la nouvelle adresse.
+		expect(fausseApi.profils.get('moi')!.email).toEqual(['moi@example.com']);
+		expect(destinataires.enAttente(moi.id)).toEqual([]);
+		expect(courrier.envoyes.filter((e) => e.destinataire === 'nouvelle@example.com')).toHaveLength(1);
 	});
 });
 
 describe('Identifiants : destinataires du digest', () => {
 
-	it("remplace l'ancienne adresse par la nouvelle dans le profil, seulement à la confirmation", async () => {
+	it("retire l'ancienne adresse des destinataires et propose la nouvelle par un mail de confirmation", async () => {
 
-		const { identifiants, comptes, courrier, fausseApi, api, creerConfirme } = monter();
+		const { identifiants, destinataires, jetons, comptes, courrier, fausseApi, api, creerConfirme } = monter();
 		const moi = await creerConfirme('moi@example.com', 'moi');
 		await api.creerProfil('moi', {
 			profil: 'texte',
@@ -159,20 +171,31 @@ describe('Identifiants : destinataires du digest', () => {
 		// Tant que le lien n'est pas cliqué, le profil garde l'ancienne adresse.
 		expect(fausseApi.profils.get('moi')!.email).toEqual(['moi@example.com', 'autre@example.com']);
 
-		const resultat = await identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte));
+		const resultat = await identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte), ORIGINE);
 
 		expect(resultat).toMatchObject({
 			ancienne: 'moi@example.com',
 			nouvelle: 'nouvelle@example.com',
-			destinatairesARevoir: false
+			destinatairesARevoir: false,
+			destinatairePropose: true
 		});
 		expect(comptes.parId(moi.id)?.email).toBe('nouvelle@example.com');
-		expect(fausseApi.profils.get('moi')!.email).toEqual(['nouvelle@example.com', 'autre@example.com']);
+		// L'ancienne adresse est retirée du profil ; la nouvelle n'y entre pas directement.
+		expect(fausseApi.profils.get('moi')!.email).toEqual(['autre@example.com']);
+		// Elle est mise en attente, avec un lien de confirmation envoyé à la nouvelle adresse.
+		expect(destinataires.enAttente(moi.id)).toEqual(['nouvelle@example.com']);
+		const envoi = courrier.envoyes.find(
+			(e) => e.destinataire === 'nouvelle@example.com' && jetons.lire(jetonDuLien(e.texte))?.objet === 'destinataire'
+		)!;
+		expect(envoi).toBeDefined();
+		// Au clic sur ce lien, elle devient destinataire.
+		await destinataires.confirmer(jetonDuLien(envoi.texte));
+		expect(fausseApi.profils.get('moi')!.email).toEqual(['autre@example.com', 'nouvelle@example.com']);
 	});
 
 	it("conserve les autres destinataires, et n'ajoute pas la nouvelle si l'ancienne n'y était pas", async () => {
 
-		const { identifiants, courrier, fausseApi, api, creerConfirme } = monter();
+		const { identifiants, destinataires, courrier, fausseApi, api, creerConfirme } = monter();
 		const moi = await creerConfirme('moi@example.com', 'moi');
 		await api.creerProfil('moi', {
 			profil: 'texte',
@@ -183,26 +206,52 @@ describe('Identifiants : destinataires du digest', () => {
 		});
 
 		await identifiants.demanderChangementAdresse(moi, ACTUEL, 'nouvelle@example.com', ORIGINE);
-		const resultat = await identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte));
+		const resultat = await identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte), ORIGINE);
 
 		expect(resultat.destinatairesARevoir).toBe(false);
+		expect(resultat.destinatairePropose).toBe(false);
 		expect(fausseApi.profils.get('moi')!.email).toEqual(['autre@example.com']);
+		expect(destinataires.enAttente(moi.id)).toEqual([]);
+	});
+
+	it('ne produit pas de doublon quand la nouvelle adresse était déjà destinataire', async () => {
+		const { identifiants, destinataires, comptes, courrier, fausseApi, api, creerConfirme } = monter();
+		const moi = await creerConfirme('moi@example.com', 'moi');
+		await api.creerProfil('moi', {
+			profil: 'texte',
+			stack: [],
+			email: ['moi@example.com', 'nouvelle@example.com', 'autre@example.com'],
+			prenom: '',
+			securite: 'exploitant'
+		});
+
+		await identifiants.demanderChangementAdresse(moi, ACTUEL, 'nouvelle@example.com', ORIGINE);
+		const envoisAvant = courrier.envoyes.length;
+		const resultat = await identifiants.confirmerAdresse(jetonDuLien(courrier.envoyes.at(-1)!.texte), ORIGINE);
+
+		// La nouvelle était déjà destinataire prouvée : pas de lien de confirmation renvoyé.
+		expect(resultat.destinatairePropose).toBe(false);
+		expect(destinataires.enAttente(moi.id)).toEqual([]);
+		expect(courrier.envoyes.slice(envoisAvant).map((e) => e.destinataire)).toEqual(['moi@example.com']);
+		// L'ancienne est retirée, la nouvelle n'apparaît qu'une fois.
+		expect(fausseApi.profils.get('moi')!.email).toEqual(['nouvelle@example.com', 'autre@example.com']);
+		expect(comptes.parId(moi.id)?.email).toBe('nouvelle@example.com');
 	});
 
 	it("laisse le compte changé quand l'API est indisponible, et le signale", async () => {
 
-		const { comptes, jetons, sessions, courrier, creerConfirme } = monter();
+		const { comptes, jetons, sessions, courrier, destinataires, creerConfirme } = monter();
 		const moi = await creerConfirme('moi@example.com', 'moi');
 		const apiEnPanne = new ClientApiResume({
 			baseUrl: 'http://api.test/',
 			jeton: JETON,
 			fetch: () => Promise.reject(new Error('réseau coupé'))
 		});
-		const identifiants = new Identifiants(comptes, jetons, sessions, courrier, apiEnPanne);
+		const identifiants = new Identifiants(comptes, jetons, sessions, courrier, apiEnPanne, destinataires);
 
 		await identifiants.demanderChangementAdresse(moi, ACTUEL, 'nouvelle@example.com', ORIGINE);
 		const jeton = jetonDuLien(courrier.envoyes.at(-1)!.texte);
-		const resultat = await identifiants.confirmerAdresse(jeton);
+		const resultat = await identifiants.confirmerAdresse(jeton, ORIGINE);
 
 		expect(resultat).toMatchObject({
 			ancienne: 'moi@example.com',
@@ -211,6 +260,9 @@ describe('Identifiants : destinataires du digest', () => {
 		});
 		expect(comptes.parId(moi.id)?.email).toBe('nouvelle@example.com');
 		// Le lien reste consommé une seule fois, comme avant la panne.
-		await expect(identifiants.confirmerAdresse(jeton)).rejects.toBeInstanceOf(ErreurConfirmation);
+		await expect(identifiants.confirmerAdresse(jeton, ORIGINE)).rejects.toBeInstanceOf(ErreurConfirmation);
+		// L'API étant illisible, on ne sait pas si l'ancienne était destinataire : rien n'est mis en attente.
+		expect(destinataires.enAttente(moi.id)).toEqual([]);
+		expect(courrier.envoyes.filter((e) => e.destinataire === 'nouvelle@example.com')).toHaveLength(1);
 	});
 });
