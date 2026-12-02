@@ -16,8 +16,8 @@ services:
       TZ: Europe/Paris
       CRONMIN: 3,33
     volumes:
-      - freshrssdata:/var/www/FreshRSS/data
-      - freshssext:/var/www/FreshRSS/extensions
+      - freshrss_data:/var/www/FreshRSS/data
+      - freshrss_ext:/var/www/FreshRSS/extensions
     networks:
       - dokploy-network
 
@@ -28,7 +28,7 @@ services:
       freshrss:
         condition: service_started
     volumes:
-      - freshssext:/var/www/FreshRSS/extensions
+      - freshrssext:/var/www/FreshRSS/extensions
     networks:
       - dokploy-network
     environment:
@@ -47,6 +47,10 @@ services:
         for f in replay_patch.php ssrf_fetch.php test_ssrf.php; do
           dl "$$PATCH_BASE/$$f" "$$PATCH/$$f"
         done
+        if [ -d /var/www/FreshRSS/extensions/afreadability ]; then
+          echo 'doublon afreadability detecte : desactive (conflit de classes Composer)'
+          mv /var/www/FreshRSS/extensions/afreadability /var/www/FreshRSS/extensions/afreadability.disabled-bl021
+        fi
         if [ ! -f "$$EXT/extension.php" ]; then
           echo 'installation de l extension (BL-020)'
           dl "https://github.com/Niehztog/freshrss-af-readability/archive/$$AF_REF.tar.gz" /tmp/ext.tar.gz
@@ -64,7 +68,7 @@ volumes:
   freshrssdata:
     external: true
     name: freshrss_data
-  freshssext:
+  freshrssext:
     external: true
     name: freshrss_ext
 
