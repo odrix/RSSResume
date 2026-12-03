@@ -28,7 +28,7 @@ services:
       freshrss:
         condition: service_started
     volumes:
-      - freshrssext:/var/www/FreshRSS/extensions
+      - freshrss_ext:/var/www/FreshRSS/extensions
     networks:
       - dokploy-network
     environment:
@@ -41,34 +41,35 @@ services:
       - |
         set -e
         dl() { if command -v curl >/dev/null 2>&1; then curl -fsSL "$$1" -o "$$2"; else wget -qO "$$2" "$$1"; fi; }
-        EXT=/var/www/FreshRSS/extensions/af-readability
+        EXT=/var/www/FreshRSS/extensions/af_readability
+        BACKUP=/var/www/FreshRSS/extensions/backup
         PATCH=/tmp/af-patch
         mkdir -p "$$PATCH"
         for f in replay_patch.php ssrf_fetch.php test_ssrf.php; do
           dl "$$PATCH_BASE/$$f" "$$PATCH/$$f"
         done
-        if [ -d /var/www/FreshRSS/extensions/afreadability ]; then
-          echo 'doublon afreadability detecte : desactive (conflit de classes Composer)'
-          mv /var/www/FreshRSS/extensions/afreadability /var/www/FreshRSS/extensions/afreadability.disabled-bl021
+        if [ -d "$$EXT" ]; then
+          echo 'dossier existant : backup dans backup/af_readability.YYYYMMDD'
+          mkdir -p "$$BACKUP"
+          mv "$$EXT" "$$BACKUP/af_readability.$$(date +%Y%m%d)"
         fi
-        if [ ! -f "$$EXT/extension.php" ]; then
-          echo 'installation de l extension (BL-020)'
-          dl "https://github.com/Niehztog/freshrss-af-readability/archive/$$AF_REF.tar.gz" /tmp/ext.tar.gz
-          tar xzf /tmp/ext.tar.gz -C /tmp
-          mv /tmp/freshrss-af-readability-* "$$EXT"
-        fi
+        echo 'installation de l extension (BL-020)'
+        dl "https://github.com/Niehztog/freshrss-af-readability/archive/$$AF_REF.tar.gz" /tmp/ext.tar.gz
+        tar xzf /tmp/ext.tar.gz -C /tmp
+        mv /tmp/freshrss-af-readability-* "$$EXT"
         php "$$PATCH/replay_patch.php" "$$EXT/extension.php"
         php "$$PATCH/test_ssrf.php"
         php -l "$$EXT/extension.php"
+        chgrp -R www-data "$$EXT"
         echo 'BL-020/BL-021 OK'
 
 volumes:
   # Volumes EXTERNES : noms réels existants sur le VPS (données historiques).
   # Ne jamais les recréer vides ni faire `down -v`.
-  freshrssdata:
+  freshrss_data:
     external: true
     name: freshrss_data
-  freshrssext:
+  freshrss_ext:
     external: true
     name: freshrss_ext
 
