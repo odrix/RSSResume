@@ -64,14 +64,14 @@ services:
         echo 'BL-020/BL-021 OK'
 
 volumes:
-  # Volumes EXTERNES : noms réels existants sur le VPS (données historiques).
-  # Ne jamais les recréer vides ni faire `down -v`.
+  # Volumes EXTERNES : noms RÉELS sur le VPS (préfixe du projet Dokploy inclus,
+  # 154 Mo de données / 4 Mo d'extensions). Ne jamais les recréer vides ni faire `down -v`.
   freshrss_data:
     external: true
-    name: freshrss_data
+    name: rssresume-freshrss-l9sta8_freshrss_data
   freshrss_ext:
     external: true
-    name: freshrss_ext
+    name: rssresume-freshrss-l9sta8_freshrss_ext
 
 networks:
   dokploy-network:
