@@ -15,16 +15,20 @@ rien et ne dépense rien, et son marqueur `.no-article` dit déjà tout ce qu'il
 éphéméride qui ouvre l'email, et l'appel qui l'a produite. Lui aussi n'est écrit que
 s'il a quelque chose à transporter.
 
-Le journal actif est un état de module : les appels partent du fond d'un `LLMProvider`,
-qui n'a aucune raison de savoir quelle catégorie est en cours. Le
-pipeline est séquentiel, une catégorie à la fois, et ce module l'est donc aussi.
-Hors de tout `category_scope`, tout enregistrement est un no-op : `llm/processing.py`
+Le journal actif vit dans un `ContextVar` et non dans un global de module : les appels
+partent du fond d'un `LLMProvider`, qui n'a aucune raison de savoir quelle catégorie est
+en cours, et le contexte courant est le seul état qu'ils partagent avec ce module. L'API
+sert chaque requête dans son propre thread (`ThreadingHTTPServer`), et le re-digest
+tourne dans un fil à part : chaque thread a son propre contexte, donc son propre
+journal actif, et deux exécutions simultanées ne mélangent pas leurs coûts.
+Hors de tout scope, tout enregistrement est un no-op : `llm/processing.py`
 lancé seul et les tests n'écrivent rien.
 """
 
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import dataclasses
 import datetime as dt
 import json
@@ -716,12 +720,19 @@ class CategoryJournal(Journal):
         return self.notes.get(article.item_id) or Note(score=0)
 
 
-#: Journal de la catégorie en cours, `None` hors de tout `category_scope`.
-_actif: Journal | None = None
+#: Journal actif du contexte courant, `None` hors de tout scope. Un `ContextVar` et
+#: non un global de module : l'API sert chaque requête dans son thread
+#: (`ThreadingHTTPServer`) et le re-digest tourne dans un fil à part, et chaque
+#: thread a son propre contexte — la valeur posée par un scope n'est visible que
+#: du thread (ou de la tâche) qui l'a posée.
+_journal_actif: contextvars.ContextVar[Journal | None] = contextvars.ContextVar(
+    "journal_actif", default=None
+)
 
 
 def active() -> Journal | None:
-    return _actif
+    """Le journal du contexte courant : celui du thread ou de la tâche en cours."""
+    return _journal_actif.get()
 
 
 @contextlib.contextmanager
@@ -732,14 +743,12 @@ def day_scope(day: dt.date, day_dir: pathlib.Path) -> Iterator[DayJournal]:
     lui rendent. Un appel passé hors de toute catégorie, l'éphéméride d'ouverture -
     se range donc ici, là où il n'était compté nulle part avant.
     """
-    global _actif
-    precedent = _actif
     journal = DayJournal(day, day_dir)
-    _actif = journal
+    jeton = _journal_actif.set(journal)
     try:
         yield journal
     finally:
-        _actif = precedent
+        _journal_actif.reset(jeton)
         journal.write()
 
 
@@ -816,29 +825,49 @@ def category_scope(
     n'existerait nulle part ailleurs que dans les fichiers déjà écrits. Le rattachement
     a lieu même quand la catégorie a échoué, c'est là qu'elle a dépensé sans rendre.
     """
-    global _actif
-    precedent = _actif
+    precedent = _journal_actif.get()
     journal = CategoryJournal(category, slug, day, day_dir, parametres)
-    _actif = journal
+    jeton = _journal_actif.set(journal)
     try:
         yield journal
     finally:
-        _actif = precedent
+        _journal_actif.reset(jeton)
         if precedent is not None:
             precedent.rattacher(journal)
         journal.write()
 
 
+@contextlib.contextmanager
+def capture() -> Iterator[Journal]:
+    """Un journal actif qui n'écrit aucun fichier : pour journaliser un coût à part.
+
+    L'aperçu du profil note la veille sans produire de journée : aucun `<categorie>.log.json`
+    ni `journee.json` ne doit sortir de ce scoring, son coût est enregistré ailleurs (la
+    table `apercus` de la base). Le journal est ici actif, pour que les appels partis du
+    fond d'un `LLMProvider` s'y rangent comme d'habitude, et relu en mémoire à la sortie.
+    Le `ContextVar` fait que ce journal est celui du thread de la requête : deux aperçus
+    simultanés ont chacun le leur, leurs coûts ne se mélangent pas.
+    """
+    journal = Journal()
+    jeton = _journal_actif.set(journal)
+    try:
+        yield journal
+    finally:
+        _journal_actif.reset(jeton)
+
+
 def record_chat(label: str, model: str, usage: dict | None) -> None:
-    """Enregistre une complétion dans le journal actif, s'il y en a un."""
-    if _actif is not None:
-        _actif.record_chat(label, model, usage)
+    """Enregistre une complétion dans le journal actif du contexte courant, s'il y en a un."""
+    journal = _journal_actif.get()
+    if journal is not None:
+        journal.record_chat(label, model, usage)
 
 
 def record_tts(model: str, voice: str, text: str) -> None:
-    """Enregistre une synthèse vocale dans le journal actif, s'il y en a un."""
-    if _actif is not None:
-        _actif.record_tts(model, voice, text)
+    """Enregistre une synthèse vocale dans le journal actif du contexte courant, s'il y en a un."""
+    journal = _journal_actif.get()
+    if journal is not None:
+        journal.record_tts(model, voice, text)
 
 
 def _total(calls: list[Call]) -> float | None:

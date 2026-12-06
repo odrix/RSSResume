@@ -97,6 +97,11 @@
 		lignes = lignes.filter((autre) => autre !== ligne);
 		if (!lignes.length) ajouter();
 	}
+
+	/** « 1er », « 2ᵉ »… : le rang de l'aperçu dans la journée, dit dans l'en-tête. */
+	function ordinal(rang: number): string {
+		return rang === 1 ? '1er' : `${rang}ᵉ`;
+	}
 </script>
 
 <svelte:head>
@@ -136,6 +141,48 @@
 		{/if}
 		Rien n'est enregistré tant que vous n'avez pas cliqué sur « Enregistrer ».
 	</p>
+{/if}
+
+{#if form && 'apercu' in form && form.apercu}
+	{@const apercu = form.apercu}
+	<section class="apercu carte" aria-label="Aperçu de la veille avec la saisie en cours">
+		<h2>Aperçu de la veille du {apercu.jour}</h2>
+		<p>
+			{apercu.retenus} article(s) retenu(s) sur {apercu.articles_lus} lu(s) — aucun tag posé,
+			rien marqué comme lu. {ordinal(apercu.rang_jour)} aperçu aujourd'hui, limite
+			{apercu.limite_jour} par jour.
+		</p>
+		{#each apercu.categories as categorie (categorie.categorie)}
+			<details open={apercu.categories.length <= 2}>
+				<summary>
+					<strong>{categorie.categorie}</strong> — seuil appliqué {categorie.seuil_applique}{#if categorie.repliee}
+						(repli){/if}
+				</summary>
+				{#if categorie.articles.length}
+					<ul>
+						{#each categorie.articles as article (article.url + article.titre)}
+							<li>
+								<strong>{article.titre}</strong> ({article.source}) — {article.score}/10
+								{#if article.angle}<p class="aide angle">{article.angle}</p>{/if}
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="aide">Aucun article ne passe le seuil {categorie.seuil_applique}.</p>
+				{/if}
+				{#if categorie.juste_sous_le_seuil.length}
+					<details>
+						<summary>Juste sous le seuil ({categorie.juste_sous_le_seuil.length})</summary>
+						<ul>
+							{#each categorie.juste_sous_le_seuil as article (article.url + article.titre)}
+								<li><strong>{article.titre}</strong> ({article.source}) — {article.score}/10</li>
+							{/each}
+						</ul>
+					</details>
+				{/if}
+			</details>
+		{/each}
+	</section>
 {/if}
 
 <!-- L'action est explicite : sans elle, le POST garderait `?gabarit=` dans l'adresse, et la
@@ -336,6 +383,9 @@
 	     enregistrer le profil ne les efface pas. -->
 	<input type="hidden" name="email" value={adresses.join('\n')} />
 
+	<!-- « Aperçu » poste la même saisie vers l'action nommée, sans enregistrer : le profil
+	     en base ne change pas, et le résultat s'affiche au-dessus de ce formulaire. -->
+	<button type="submit" formaction="/profil?/apercu" class="secondaire">Aperçu</button>
 	<button type="submit">Enregistrer</button>
 </form>
 
@@ -365,6 +415,22 @@
 		display: grid;
 		gap: 0.3rem;
 	}
+
+	.apercu {
+		display: grid;
+		gap: 0.5rem;
+		margin-bottom: 1rem;
+	}
+
+	.apercu ul {
+		margin: 0;
+		padding-left: 1.25rem;
+	}
+
+	.apercu .angle {
+		margin: 0;
+	}
+
 
 	.bloc {
 		display: grid;

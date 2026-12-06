@@ -116,6 +116,11 @@ ENV_AUDIO_LIEN = "RSSRESUME_AUDIO_LIEN"
 #: joint, et la lettre ne l'annonce plus comme une pièce jointe.
 ENV_AUDIO_FILE = "RSSRESUME_AUDIO_FILE"
 
+#: Nombre d'aperçus du profil (bouton « Aperçu » de la page profil) autorisés par profil
+#: et par jour. Un aperçu coûte un scoring complet de la veille : la limite le dit.
+ENV_APERCU_LIMITE_JOUR = "RSSRESUME_APERCU_LIMITE_JOUR"
+DEFAULT_APERCU_LIMITE_JOUR = 5
+
 
 def load_timezone(name: str | None = None) -> dt.tzinfo:
     """Le fuseau nommé, résolu au lancement : un nom inconnu doit échouer tout de suite.
@@ -199,6 +204,21 @@ def load_admin_email(valeur: str | None = None) -> str | None:
             "complète, par exemple exploitant@example.com."
         )
     return adresse
+
+
+def load_apercu_limite_jour(valeur: str | None = None) -> int:
+    """La limite d'aperçus par profil et par jour, validée au lancement.
+
+    Un entier positif exigé : une limite illisible laissée passer se lirait comme un
+    aperçu gratuit, et chaque aperçu coûte un scoring complet de la veille.
+    """
+    texte = (valeur or str(DEFAULT_APERCU_LIMITE_JOUR)).strip() or str(DEFAULT_APERCU_LIMITE_JOUR)
+    if not texte.isdigit() or int(texte) < 1:
+        raise ValueError(
+            f"{ENV_APERCU_LIMITE_JOUR} : un entier positif est attendu "
+            f"(défaut {DEFAULT_APERCU_LIMITE_JOUR}), pas « {texte} »."
+        )
+    return int(texte)
 
 
 def _env(name: str, default: str | None = None) -> str | None:
@@ -364,6 +384,8 @@ class AppConfig:
     #: qui avertir d'un échec est un réglage de l'installation, pas une donnée de la
     #: personne servie. `None`, la tournée reste silencieuse : les logs seulement.
     admin_email: str | None = None
+    #: Aperçus du profil autorisés par profil et par jour (`RSSRESUME_APERCU_LIMITE_JOUR`).
+    apercu_limite_jour: int = DEFAULT_APERCU_LIMITE_JOUR
 
     @classmethod
     def from_env(cls) -> "AppConfig":
@@ -438,6 +460,7 @@ class AppConfig:
             audio_file=(_env(ENV_AUDIO_FILE, "true") or "").lower() == "true",
             cle_signature=_env(ENV_API_TOKEN),
             admin_email=load_admin_email(_env(ENV_ADMIN_EMAIL)),
+            apercu_limite_jour=load_apercu_limite_jour(_env(ENV_APERCU_LIMITE_JOUR)),
         )
 
     def pour(self, lecteur: Lecteur) -> "AppConfig":
