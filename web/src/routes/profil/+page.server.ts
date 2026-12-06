@@ -75,7 +75,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 };
 
 export const actions: Actions = {
-	default: async ({ locals, request, url }) => {
+	enregistrer: async ({ locals, request, url }) => {
 		const utilisateur = exigerConnexion(locals.utilisateur, url);
 		const donnees = await request.formData();
 		const saisie = lireFormulaireProfil(donnees);

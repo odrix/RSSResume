@@ -257,7 +257,7 @@
 				onclick={(e) => e.stopPropagation()}
 				onkeydown={(e) => e.stopPropagation()}
 			>
-				<form method="POST" action="?/redigest" onsubmit={fermerPopup}>
+				<form method="POST" action="?/redigest">
 					{#if popup.username}
 						<input type="hidden" name="username" value={popup.username} />
 					{/if}

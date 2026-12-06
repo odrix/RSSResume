@@ -320,7 +320,7 @@ describe('page Mon profil', () => {
 		expect(html).toMatch(/<option value="rssi" selected/);
 		expect(html).toContain('pré-rempli avec le gabarit « RSSI » : texte, régime, rubriques et catégories.');
 		expect(html).toContain('Exemple : le gabarit « RSSI »');
-		expect(html).toMatch(/<form method="POST" action="\/profil"/);
+		expect(html).toMatch(/<form method="POST" action="\/profil\?\/enregistrer"/);
 		const enregistrer = html.indexOf('>Enregistrer</button>');
 		expect(enregistrer).toBeGreaterThan(-1);
 		expect(html.indexOf('Repartir d')).toBeGreaterThan(enregistrer);
@@ -446,14 +446,14 @@ describe('action enregistrer, la vérification du gabarit', () => {
 		const utilisateur = await env.creerConfirme('moi@example.com', 'moi');
 
 		// Le libellé envoyé avec le formulaire est ignoré : c'est celui du catalogue qui part.
-		await actions.default(requete(utilisateur, formulaireGabarit('cto', 'Libellé bidon')));
+		await actions.enregistrer(requete(utilisateur, formulaireGabarit('cto', 'Libellé bidon')));
 		expect(env.fausseApi.profils.get('moi')?.gabarit).toEqual({
 			metier: 'cto',
 			libelle: 'CTO, direction technique'
 		});
 
 		// Un métier qui n'est plus dans la liste officielle est refusé, rien n'est enregistré.
-		const refus = (await actions.default(requete(utilisateur, formulaireGabarit('inconnu', 'X')))) as {
+		const refus = (await actions.enregistrer(requete(utilisateur, formulaireGabarit('inconnu', 'X')))) as {
 			status: number;
 			data: { champ: string; message: string };
 		};
