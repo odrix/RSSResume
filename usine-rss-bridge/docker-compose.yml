@@ -1,0 +1,29 @@
+services:
+  usine-rss-bridge:
+    build: .
+    image: ghcr.io/odrix/usine-rss-bridge:latest
+    container_name: usine-rss-bridge
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: "8080"
+      FEED_URL: ${FEED_URL:-https://www.usine-digitale.fr/arc/outboundfeeds/rss/}
+      TOKEN: ${TOKEN:?TOKEN manquant dans .env}
+      FEED_FILE: ${FEED_FILE:-usine-digitale.xml}
+      INTERVAL: ${INTERVAL:-1800}
+      TZ: ${TZ:-Europe/Paris}
+    mem_limit: 1g
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,urllib.request,sys; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('PORT','8080')}/{os.environ['TOKEN']}/status\", timeout=8); sys.exit(0)"
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+    # Aucun port publié par défaut : le pont n'est joignable que via le réseau
+    # Docker partagé avec FreshRSS (docker network connect <reseau_freshrss> usine-rss-bridge).
+    # Pour publier 8300:8080 ponctuellement, voir docker-compose.exposed.yml (profil "exposed").

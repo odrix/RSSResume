@@ -1,0 +1,13 @@
+# Variante optionnelle : publie 8300:8080 pour un test manuel depuis le VPS.
+# Démarrage : docker compose -f docker-compose.yml -f docker-compose.exposed.yml --profile exposed up -d
+#
+# ⚠️ Avec ce profil, le flux devient joignable depuis l'extérieur :
+# le contenu est public mais l'URL reste secrète (token long et aléatoire).
+# Recommandé : pare-feu sur le port 8300 (ex. ufw deny 8300) ou ne l'activer
+# que le temps d'un test.
+services:
+  usine-rss-bridge:
+    profiles:
+      - exposed
+    ports:
+      - "8300:8080"
