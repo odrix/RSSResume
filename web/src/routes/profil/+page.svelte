@@ -385,8 +385,10 @@
 
 	<!-- « Aperçu » poste la même saisie vers l'action nommée, sans enregistrer : le profil
 	     en base ne change pas, et le résultat s'affiche au-dessus de ce formulaire. -->
-	<button type="submit" formaction="/profil?/apercu" class="secondaire">Aperçu</button>
-	<button type="submit">Enregistrer</button>
+	<div class="actions">
+		<button type="submit">Enregistrer</button>
+		<button type="submit" formaction="/profil?/apercu" class="secondaire">Aperçu</button>
+	</div>
 </form>
 
 {#if data.gabarits.length}
@@ -483,6 +485,11 @@
 		display: grid;
 		grid-template-columns: 1fr 2fr;
 		gap: 0.5rem;
+	}
+
+	.actions {
+		display: flex;
+		gap: 1rem;
 	}
 
 	.repartir {

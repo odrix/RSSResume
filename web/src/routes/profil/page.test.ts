@@ -409,12 +409,12 @@ describe('bloc aperçu de la veille', () => {
 		expect(html).toContain('6/10');
 	});
 
-	it('met le bouton « Aperçu » à côté d’Enregistrer, postant vers l’action nommée', () => {
+	it('met le bouton « Enregistrer » avant « Aperçu » sur la même ligne, l’aperçu postant vers l’action nommée', () => {
 		const html = rendre({});
-		const apercu = html.indexOf('formaction="/profil?/apercu"');
 		const enregistrer = html.indexOf('>Enregistrer</button>');
-		expect(apercu).toBeGreaterThan(-1);
-		expect(apercu).toBeLessThan(enregistrer);
+		const apercu = html.indexOf('formaction="/profil?/apercu"');
+		expect(enregistrer).toBeGreaterThan(-1);
+		expect(apercu).toBeGreaterThan(enregistrer);
 		expect(html).toContain('>Aperçu</button>');
 	});
 });
