@@ -367,12 +367,22 @@ class Lettre:
         le `--send-only` et le site d'un seul geste.
         """
         moment = generated_at or dt.datetime.now().astimezone()
+        # Les liens sont dédoublonnés par URL sur la lettre entière, la première
+        # occurrence gardée : un même sujet ne se répète pas d'une section à l'autre.
+        vus: set[str] = set()
+        sections = []
+        for digest in sorted(digests, key=lambda d: cle_tri_naturel(d.category)):
+            section = Section.from_digest(digest)
+            sections.append(
+                dataclasses.replace(
+                    section,
+                    links=_dedoublonner_liens(section.links, vus),
+                    watchlist=_dedoublonner_liens(section.watchlist, vus),
+                )
+            )
         return cls(
             day=day,
-            sections=[
-                Section.from_digest(digest)
-                for digest in sorted(digests, key=lambda d: cle_tri_naturel(d.category))
-            ],
+            sections=sections,
             ephemeride=ephemeride,
             generated_at=moment,
             sent_on=ephemeride.jour if ephemeride else moment.date(),
@@ -855,6 +865,25 @@ class Lettre:
 def _e(value: str) -> str:
     """Échappement HTML. Titres et sources viennent des flux : ils sont hostiles par défaut."""
     return html.escape(value or "", quote=True)
+
+
+def _dedoublonner_liens(liens: list[Link], vus: set[str]) -> list[Link]:
+    """Les liens dont l'URL n'a pas encore été vue, la première occurrence gardée.
+
+    `vus` est partagée par toute la lettre : un même sujet peut apparaître dans deux
+    sections (un article retenu dans une catégorie, le même lien en « à surveiller »
+    d'une autre, ou un renvoi d'une journée produite avant le dédoublonnage), et
+    l'email ne le montre qu'une fois. Un lien sans URL n'est pas dédoublonné, il n'a
+    pas de clé à partager.
+    """
+    resultat = []
+    for lien in liens:
+        if lien.url:
+            if lien.url in vus:
+                continue
+            vus.add(lien.url)
+        resultat.append(lien)
+    return resultat
 
 
 def _lien_texte(lien: Link) -> str:

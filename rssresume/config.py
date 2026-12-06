@@ -116,6 +116,12 @@ ENV_AUDIO_LIEN = "RSSRESUME_AUDIO_LIEN"
 #: joint, et la lettre ne l'annonce plus comme une pièce jointe.
 ENV_AUDIO_FILE = "RSSRESUME_AUDIO_FILE"
 
+#: Bonus de score par source supplémentaire couvrant le même sujet (voir
+#: `dedoublonnage.py`). Un fait repris par trois flux monte de deux fois ce bonus,
+#: plafonné à 10. `0` désactive le bonus : chaque article n'est jugé que sur sa note.
+ENV_BONUS_SOURCES = "RSSRESUME_BONUS_SOURCES"
+DEFAULT_BONUS_SOURCES = 1
+
 #: Nombre d'aperçus du profil (bouton « Aperçu » de la page profil) autorisés par profil
 #: et par jour. Un aperçu coûte un scoring complet de la veille : la limite le dit.
 ENV_APERCU_LIMITE_JOUR = "RSSRESUME_APERCU_LIMITE_JOUR"
@@ -206,6 +212,21 @@ def load_admin_email(valeur: str | None = None) -> str | None:
     return adresse
 
 
+def load_bonus_sources(valeur: str | None = None) -> int:
+    """Le bonus par source supplémentaire d'un sujet, validé au lancement.
+
+    Un entier négatif n'a aucun sens (il ferait baisser le score d'un sujet
+    couvert par plusieurs sources), et une valeur non numérique non plus :
+    on lève, comme pour les autres réglages numériques, plutôt que de retomber
+    silencieusement sur le défaut.
+    """
+    brut = (valeur or str(DEFAULT_BONUS_SOURCES)).strip() or str(DEFAULT_BONUS_SOURCES)
+    if not brut.isdigit():
+        raise ValueError(
+            f"{ENV_BONUS_SOURCES} : « {brut} » n'est pas un entier positif ou nul. "
+            f"Défaut : {DEFAULT_BONUS_SOURCES}."
+        )
+    return int(brut)
 def load_apercu_limite_jour(valeur: str | None = None) -> int:
     """La limite d'aperçus par profil et par jour, validée au lancement.
 
@@ -384,6 +405,10 @@ class AppConfig:
     #: qui avertir d'un échec est un réglage de l'installation, pas une donnée de la
     #: personne servie. `None`, la tournée reste silencieuse : les logs seulement.
     admin_email: str | None = None
+    #: Bonus de score par source supplémentaire d'un même sujet, plafonné à 10 côté
+    #: `models.score_avec_bonus`. Appliqué en mémoire après le scoring, jamais écrit
+    #: dans le cache : `0` désactive le bonus.
+    bonus_sources: int = DEFAULT_BONUS_SOURCES
     #: Aperçus du profil autorisés par profil et par jour (`RSSRESUME_APERCU_LIMITE_JOUR`).
     apercu_limite_jour: int = DEFAULT_APERCU_LIMITE_JOUR
 
@@ -460,6 +485,7 @@ class AppConfig:
             audio_file=(_env(ENV_AUDIO_FILE, "true") or "").lower() == "true",
             cle_signature=_env(ENV_API_TOKEN),
             admin_email=load_admin_email(_env(ENV_ADMIN_EMAIL)),
+            bonus_sources=load_bonus_sources(_env(ENV_BONUS_SOURCES)),
             apercu_limite_jour=load_apercu_limite_jour(_env(ENV_APERCU_LIMITE_JOUR)),
         )
 

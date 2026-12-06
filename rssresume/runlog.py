@@ -12,8 +12,9 @@ Une catégorie sans article du jour n'écrit aucun journal : elle ne lit rien, n
 rien et ne dépense rien, et son marqueur `.no-article` dit déjà tout ce qu'il y a à dire.
 
 À côté d'eux, un `journee.json` porte ce qui n'appartient à aucune catégorie : l'
-éphéméride qui ouvre l'email, et l'appel qui l'a produite. Lui aussi n'est écrit que
-s'il a quelque chose à transporter.
+éphéméride qui ouvre l'email, l'appel qui l'a produite, et les fusions inter-catégories
+(les articles retirés d'une catégorie parce que leur sujet est raconté dans une autre).
+Lui aussi n'est écrit que s'il a quelque chose à transporter.
 
 Le journal actif vit dans un `ContextVar` et non dans un global de module : les appels
 partent du fond d'un `LLMProvider`, qui n'a aucune raison de savoir quelle catégorie est
@@ -462,10 +463,11 @@ class Journal:
 class DayJournal(Journal):
     """Le journal de la journée : ce qui n'appartient à aucune catégorie.
 
-    Une seule chose y figure aujourd'hui, l'éphéméride d'ouverture, et l'appel qui l'a
-    produite. C'est peu, mais c'est ce qui permet à `--send-only` de renvoyer un email
-    identique à l'original : sans ce fichier, le renvoi devrait soit repayer l'appel,
-    soit ouvrir la lettre sur une autre phrase que celle qui est partie la première fois.
+    L'éphéméride d'ouverture et l'appel qui l'a produite y figurent, avec les fusions
+    inter-catégories de la journée. C'est peu, mais c'est ce qui permet à `--send-only`
+    de renvoyer un email identique à l'original : sans ce fichier, le renvoi devrait soit
+    repayer l'appel, soit ouvrir la lettre sur une autre phrase que celle qui est partie
+    la première fois.
 
     Il est aussi le journal actif hors de toute catégorie : un appel passé entre deux
     catégories s'y range, au lieu d'être perdu comme il l'était avant.
@@ -479,12 +481,20 @@ class DayJournal(Journal):
         #: L'audio unique du mode `global`, quand il y en a un. `None` en mode
         #: `category` : c'est alors le journal de chaque catégorie qui nomme son fichier.
         self.montage: Montage | None = None
+        #: Les fusions inter-catégories de la journée : un objet par article retiré de
+        #: sa catégorie parce que son sujet est raconté dans une autre, avec la catégorie
+        #: de rattachement et l'URL canonique du sujet. Renseigné par `digest.py`.
+        self.fusions: list[dict] = []
 
     def set_ephemeride(self, ephemeride: Ephemeride | None) -> None:
         self.ephemeride = ephemeride
 
     def set_montage(self, montage: Montage | None) -> None:
         self.montage = montage
+
+    def set_fusions(self, fusions: list[dict]) -> None:
+        """Les fusions de la journée, telles que `digest.py` les a calculées."""
+        self.fusions = fusions
 
     @property
     def path(self) -> pathlib.Path:
@@ -505,6 +515,9 @@ class DayJournal(Journal):
             # retrouver le texte que la voix a lu, et sans lui `--send-only` renverrait
             # une journée sans sa pièce jointe.
             or (self.montage is not None and bool(self.montage.texte))
+            # Les fusions, elles, valent leur bloc : c'est le seul endroit où relire
+            # quels articles ont été fusionnés dans un sujet d'une autre catégorie.
+            or bool(self.fusions)
         )
 
     def write(self) -> pathlib.Path | None:
@@ -548,6 +561,9 @@ class DayJournal(Journal):
                 if self.montage and self.montage.texte
                 else None
             ),
+            # Vide quand aucune fusion inter-catégories n'a eu lieu : la clé est toujours
+            # là, pour que qui relit le journal sache que le champ existe.
+            "fusions": self.fusions,
             "couts": self._couts(),
         }
 
@@ -576,6 +592,9 @@ class CategoryJournal(Journal):
         #: Le seuil réellement appliqué à la journée, repli compris. `None` tant que la
         #: sélection n'a pas eu lieu, une catégorie interrompue avant, notamment.
         self.seuil_applique: int | None = None
+        #: Le sujet auquel chaque article traité est rattaché, {item_id: titre du sujet}.
+        #: Renseigné par `digest.py` ; vide ailleurs, le champ n'apparaît alors pas.
+        self.sujets: dict[str, str] = {}
         self.digest: CategoryDigest | None = None
 
     # -- alimentation ------------------------------------------------------
@@ -592,6 +611,10 @@ class CategoryJournal(Journal):
     def set_notes(self, notes: dict[str, Note], new_notes: dict[str, Note]) -> None:
         self.notes = notes
         self.new_notes = new_notes
+
+    def set_sujets(self, sujets: dict[str, str]) -> None:
+        """Le rattachement de chaque article traité à son sujet, écrit dans le journal."""
+        self.sujets = sujets
 
     def set_digest(self, digest: CategoryDigest) -> None:
         self.digest = digest
@@ -693,7 +716,7 @@ class CategoryJournal(Journal):
 
     def _article(self, article: Article, rangs: dict[str, int]) -> dict:
         note = self.notes.get(article.item_id)
-        return {
+        entree = {
             "item_id": article.item_id,
             "titre": article.title,
             "flux": article.feed_title,
@@ -701,12 +724,18 @@ class CategoryJournal(Journal):
             "publie_le": article.published_at.isoformat() if article.published_at else None,
             "score": note.score if note else None,
             "thematique": note.thematique if note else None,
-            # Vide pour une note relue des tags : l'angle n'y est pas persisté.
+            # L'angle est persisté dans le cache avec la note : une note relue du
+            # cache revient avec lui, comme une note calculée à cette exécution.
             "angle": note.angle if note else "",
             "origine_note": self._origine(article),
             "retenu": article.item_id in rangs,
             "rang_digest": rangs.get(article.item_id),
         }
+        # Présent seulement quand le rattachement a été renseigné : un journal écrit
+        # sans dédoublonnage ne porte pas le champ.
+        if article.item_id in self.sujets:
+            entree["sujet"] = self.sujets[article.item_id]
+        return entree
 
     def _origine(self, article: Article) -> str:
         """D'où vient la note : calculée à cette exécution, relue des tags, ou absente."""

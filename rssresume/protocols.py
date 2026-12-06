@@ -108,18 +108,27 @@ class CertfrServiceProtocol(Protocol):
     def stack(self) -> Stack:
         ...
 
-    def lire(self, articles: list[Article]) -> Revue:
+    def lire(
+        self, articles: list[Article], bonus_par_article: dict[str, int] | None = None
+    ) -> Revue:
+        """Trie la journée ; `bonus_par_article` ajoute des points à un avis (item_id)
+        dont le sujet est couvert par plusieurs sources, sans appeler aucun modèle."""
         ...
 
 
 class AlerteEchecsProtocol(Protocol):
-    """Ce que `Tournee` attend de l'alerte : prévenir l'exploitant une fois, à la fin.
+    """Ce que `Tournee` et `DigestService` attendent de l'alerte : prévenir l'exploitant.
 
     Reçu de `cli.main` construit ou absent (`None`) : sans adresse d'exploitant, ni
-    `--dry-run`, ni `--no-email`, la tournée tourne sans lui, comme avant.
+    `--dry-run`, ni `--no-email`, la tournée tourne sans lui, comme avant. Le digest
+    l'utilise aussi pour signaler qu'un digest partiel n'a pas été envoyé.
     """
 
     def notifier(self, day: dt.date, echecs: list[EchecProfil]) -> None:
+        ...
+
+    def notifier_digest_partiel(self, day: dt.date, categories: list[str]) -> None:
+        """Le digest de `day` n'a pas été envoyé : ces catégories ont été interrompues."""
         ...
 
 

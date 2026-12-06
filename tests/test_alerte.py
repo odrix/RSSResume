@@ -174,6 +174,48 @@ class AlerteSeuleTests(unittest.TestCase):
         self.assertIn(PROFIL, erreur.call_args.args[0])
 
 
+class AlerteDigestPartielTests(unittest.TestCase):
+    """L'alerte de digest partiel : même canal que l'alerte de tournée, un email qui
+    nomme les catégories interrompues, puisque le digest de l'inscrit ne part pas."""
+
+    def test_un_digest_partiel_envoie_un_email_nommant_les_categories(self):
+        expediteur = FakeEmailSender()
+        alerte = AlerteEchecs(expediteur)
+
+        alerte.notifier_digest_partiel(JOUR, ["News", "Culture"])
+
+        envoi, = expediteur.messages
+        sujet, corps = envoi[0], envoi[1]
+        self.assertIn("2026-08-23", sujet)
+        self.assertIn("non envoyé", sujet)
+        self.assertIn("2 catégorie(s) interrompue(s)", sujet)
+        self.assertIn("News", corps)
+        self.assertIn("Culture", corps)
+        self.assertIn("--journal --date 2026-08-23", corps)
+
+    def test_sans_categorie_interrompue_rien_n_est_envoye(self):
+        expediteur = FakeEmailSender()
+        alerte = AlerteEchecs(expediteur)
+
+        alerte.notifier_digest_partiel(JOUR, [])
+
+        self.assertEqual([], expediteur.messages)
+
+    def test_un_transport_non_configure_loggue_et_n_envoie_rien(self):
+        class SansTransport(FakeEmailSender):
+            def is_configured(self):
+                return False
+
+        alerte = AlerteEchecs(SansTransport())
+
+        with mock.patch("rssresume.alerte.console.error") as erreur:
+            alerte.notifier_digest_partiel(JOUR, ["News"])
+
+        self.assertTrue(erreur.called)
+        self.assertIn("News", erreur.call_args.args[0])
+        self.assertIn("non envoyé", erreur.call_args.args[0])
+
+
 class ChoixDuCLITests(unittest.TestCase):
     """Le seul endroit qui connaît les drapeaux décide si la tournée aura une alerte."""
 

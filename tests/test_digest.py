@@ -13,8 +13,10 @@ from rssresume.models import ORIGINE_MONTAGE, Article, CategoryDigest, Link, Mon
 from rssresume.newsletter import Lettre
 from rssresume.profil import FluxExclus, Securite
 from rssresume.summaries import SummaryGenerator
+from rssresume.tools.text import all_excluded_message, all_merged_message
 from tests.support import (
     FakeAudioGenerator,
+    FakeCacheScoring,
     FakeEmailSender,
     FakeFreshRSSClient,
     FakeScorer,
@@ -25,11 +27,12 @@ DAY = dt.date(2026, 8, 23)
 
 
 def make_article(category="Tech", title="Nouveau modèle", item_id="item-1"):
+    # URL unique par article : deux articles de même URL sont un même sujet (BL-029).
     return Article(
         item_id=item_id,
         category=category,
         title=title,
-        url="https://example.com/article",
+        url=f"https://example.com/{item_id}",
         published_at=dt.datetime(2026, 8, 23, 8, 0, tzinfo=dt.timezone.utc),
         feed_title="AI Feed",
         content_text="Un nouveau modèle améliore les performances.",
@@ -170,11 +173,11 @@ class DigestServiceTests(unittest.TestCase):
 
             self.assertIn("À lire :", body)
             self.assertIn("Nouveau modèle (AI Feed)", body)
-            self.assertIn("https://example.com/article", body)
+            self.assertIn("https://example.com/item-1", body)
             # La catégorie sans article n'ajoute pas de bloc de liens vide.
             self.assertEqual(1, body.count("À lire :"))
             # Le même lien est cliquable dans la version mise en page.
-            self.assertIn('href="https://example.com/article"', html)
+            self.assertIn('href="https://example.com/item-1"', html)
             self.assertIn("Veille du 23 août 2026", subject)
 
     def test_run_writes_one_directory_per_day(self):
@@ -279,8 +282,8 @@ class LinksTests(unittest.TestCase):
 
         self.assertEqual(
             [
-                Link("Premier", "AI Feed", "https://example.com/article"),
-                Link("Second", "AI Feed", "https://example.com/article"),
+                Link("Premier", "AI Feed", "https://example.com/item-1"),
+                Link("Second", "AI Feed", "https://example.com/item-2"),
             ],
             digest.links,
         )
@@ -487,7 +490,7 @@ class AudioGlobalTests(unittest.TestCase):
 
     def test_by_category_each_category_keeps_its_own_file(self):
         jour, digests, _ = self._run(
-            {"Tech": [make_article()], "News": [make_article(category="News")]},
+            {"Tech": [make_article()], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]},
             "category",
             send_email=False,
         )
@@ -497,7 +500,7 @@ class AudioGlobalTests(unittest.TestCase):
 
     def test_globally_a_single_file_carries_the_whole_day(self):
         jour, digests, _ = self._run(
-            {"Tech": [make_article()], "News": [make_article(category="News")]},
+            {"Tech": [make_article()], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]},
             "global",
             send_email=False,
         )
@@ -517,7 +520,7 @@ class AudioGlobalTests(unittest.TestCase):
 
     def test_the_single_file_is_the_only_attachment(self):
         _, _, sender = self._run(
-            {"Tech": [make_article()], "News": [make_article(category="News")]}, "global"
+            {"Tech": [make_article()], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]}, "global"
         )
 
         _, _, attachments, _ = sender.messages[0]
@@ -534,7 +537,7 @@ class AudioGlobalTests(unittest.TestCase):
         montage.ecrire.return_value = Montage(texte="Bonjour. Voici la journée.")
 
         self._run(
-            {"Tech": [make_article()], "News": [make_article(category="News")]},
+            {"Tech": [make_article()], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]},
             "global",
             montage_service=montage,
             send_email=False,
@@ -750,6 +753,438 @@ class FluxExclusTests(unittest.TestCase):
         self._run(self.JOURNEE, ["NoLimitSecu"])
 
         self.assertEqual(["NoLimitSecu"], self.journal["parametres"]["flux_exclus"])
+
+
+class SujetsInterCategoriesTests(unittest.TestCase):
+    """Deux articles de même URL dans deux catégories ne forment qu'un sujet (BL-029)."""
+
+    URL_COMMUNE = "https://example.com/fait"
+
+    def test_un_sujet_de_meme_url_est_rattache_a_une_seule_categorie(self):
+        tech = dataclasses.replace(
+            make_article(item_id="item-tech", title="Le fait du jour"),
+            url=self.URL_COMMUNE,
+        )
+        news = dataclasses.replace(
+            make_article(category="News", item_id="item-news", title="Le fait du jour, ailleurs"),
+            url=self.URL_COMMUNE,
+        )
+        notes = [
+            {"id": "item-tech", "score": 9, "thematique": "cyber", "angle": "a", "notee": True},
+            {"id": "item-news", "score": 9, "thematique": "cyber", "angle": "a", "notee": True},
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = FakeFreshRSSClient({"Tech": [tech], "News": [news]})
+            service = DigestService(
+                config=make_config(tmpdir),
+                freshrss_client=client,
+                summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+                audio_generator=FakeAudioGenerator(),
+                email_sender=FakeEmailSender(),
+                scorer=FakeScorer(notes),
+                cache_scoring=FakeCacheScoring(),
+            )
+
+            digests = service.run(DAY, send_email=False)
+
+            jour = pathlib.Path(tmpdir) / DAY.isoformat()
+            # Le sujet est rattaché à Tech, la première catégorie : News ne le reprend pas.
+            self.assertEqual({"item-tech", "item-news"}, {a.item_id for a in digests[0].selected})
+            self.assertEqual([], digests[1].selected)
+            self.assertEqual(all_merged_message("News", 1), digests[1].summary_text)
+            self.assertIsNotNone(digests[1].marker_path)
+            # Les deux articles sont bien marqués lus, même celui rattaché à l'autre catégorie.
+            self.assertEqual(
+                {"item-tech", "item-news"}, {a.item_id for a in client.marked_as_read}
+            )
+            # L'email ne montre le lien du sujet qu'une fois.
+            self.assertEqual(1, Lettre.compose(DAY, digests).text.count(self.URL_COMMUNE))
+            # Le journal de la catégorie porte le rattachement au sujet.
+            journal = json.loads((jour / "tech.log.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                {"Le fait du jour"}, {entree["sujet"] for entree in journal["articles"]}
+            )
+            # Non-disparition : la fusion ne fait perdre aucun article au digest,
+            # l'article de News est retenu dans Tech, sa catégorie d'accueil.
+            self.assertEqual(
+                {"item-tech", "item-news"},
+                {a.item_id for d in digests for a in d.articles},
+            )
+            self.assertEqual(
+                {"item-tech", "item-news"},
+                {a.item_id for d in digests for a in d.selected},
+            )
+
+
+class FusionRestreinteAuProfilTests(unittest.TestCase):
+    """La passe de fusion ne porte que sur les catégories servies au profil (revue PR).
+
+    Hors catégorie non suivie par le profil, hors catégorie déterministe CERT-FR et
+    hors flux exclus : un article qui n'entre pas dans la passe ne peut ni y ancrer un
+    sujet ni y être entraîné, il reste dans sa catégorie d'origine.
+    """
+
+    URL_COMMUNE = "https://example.com/fait"
+
+    def _service(self, tmpdir, articles_by_category, client=None, **overrides):
+        config = dataclasses.replace(make_config(tmpdir), **overrides)
+        return DigestService(
+            config=config,
+            freshrss_client=client or FakeFreshRSSClient(articles_by_category),
+            summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+            audio_generator=FakeAudioGenerator(),
+            email_sender=FakeEmailSender(),
+            scorer=FakeScorer(
+                [
+                    {"id": "item-tech", "score": 9, "thematique": "cyber", "angle": "a"},
+                    {"id": "item-news", "score": 9, "thematique": "cyber", "angle": "a"},
+                ]
+            ),
+            cache_scoring=FakeCacheScoring(),
+        )
+
+    def test_un_article_de_flux_exclu_ne_participe_pas_a_la_fusion(self):
+        """Même URL qu'un article d'un autre flux : il n'y entraîne personne, il reste
+        dans sa catégorie (écarté du scoring ensuite, mais conservé et marqué lu)."""
+        exclu = dataclasses.replace(
+            make_article(item_id="item-tech", title="Le fait du jour"),
+            url=self.URL_COMMUNE,
+            feed_title="FeedExclu",
+        )
+        news = dataclasses.replace(
+            make_article(category="News", item_id="item-news", title="Le fait du jour, ailleurs"),
+            url=self.URL_COMMUNE,
+        )
+        client = FakeFreshRSSClient({"Tech": [exclu], "News": [news]})
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service = self._service(
+                tmpdir,
+                None,
+                client=client,
+                flux_exclus=FluxExclus(["FeedExclu"]),
+            )
+            digests = service.run(DAY, send_email=False)
+
+            # Aucune fusion journalisée (le fichier n'existe que s'il a quelque chose
+            # à dire) : le sujet de News reste rattaché à News.
+            journee_path = pathlib.Path(tmpdir) / DAY.isoformat() / "journee.json"
+            fusions = (
+                json.loads(journee_path.read_text(encoding="utf-8"))["fusions"]
+                if journee_path.exists()
+                else []
+            )
+            self.assertEqual([], fusions)
+            self.assertEqual(["item-news"], [a.item_id for a in digests[1].selected])
+            # Tech n'a que des articles de flux exclus : message dédié, article conservé.
+            self.assertEqual(all_excluded_message("Tech", 1), digests[0].summary_text)
+            self.assertEqual(["item-tech"], [a.item_id for a in digests[0].articles])
+            self.assertEqual(
+                {"item-tech", "item-news"}, {a.item_id for a in client.marked_as_read}
+            )
+
+    def test_une_categorie_non_suivie_par_le_profil_n_entre_pas_dans_la_passe(self):
+        """Clé `categories` du profil : News n'est pas servie, son article de même URL
+        n'est ni lu ni fusionné — il n'entre tout simplement pas dans la passe."""
+        tech = dataclasses.replace(make_article(item_id="item-tech"), url=self.URL_COMMUNE)
+        news = dataclasses.replace(
+            make_article(category="News", item_id="item-news"), url=self.URL_COMMUNE
+        )
+        client = FakeFreshRSSClient({"Tech": [tech], "News": [news]})
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service = self._service(
+                tmpdir,
+                None,
+                client=client,
+                categories_abonnees=("Tech",),
+            )
+            digests = service.run(DAY, send_email=False)
+
+            # Seule Tech est servie au profil : un seul digest, pas de fusion.
+            self.assertEqual(["Tech"], [d.category for d in digests])
+            self.assertEqual(["item-tech"], [a.item_id for a in digests[0].selected])
+            journee_path = pathlib.Path(tmpdir) / DAY.isoformat() / "journee.json"
+            fusions = (
+                json.loads(journee_path.read_text(encoding="utf-8"))["fusions"]
+                if journee_path.exists()
+                else []
+            )
+            self.assertEqual([], fusions)
+
+
+class CategorieInterrompueTests(unittest.TestCase):
+    """L'échec d'une catégorie n'empêche pas les autres d'aboutir (BL-029)."""
+
+    def test_un_echec_de_lecture_produit_un_digest_interrompu_et_continue(self):
+        class ClientQuiCasse(FakeFreshRSSClient):
+            def fetch_daily_articles(self, category, day):
+                if category == "News":
+                    raise RuntimeError("FreshRSS injoignable")
+                return super().fetch_daily_articles(category, day)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = ClientQuiCasse(
+                {"Tech": [make_article(item_id="item-tech")], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]}
+            )
+            service = DigestService(
+                config=make_config(tmpdir),
+                freshrss_client=client,
+                summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+                audio_generator=FakeAudioGenerator(),
+                email_sender=FakeEmailSender(),
+                scorer=FakeScorer(
+                    [{"id": "item-tech", "score": 9, "thematique": "cyber", "angle": "a"}]
+                ),
+                cache_scoring=FakeCacheScoring(),
+            )
+
+            digests = service.run(DAY, send_email=False)
+
+            jour = pathlib.Path(tmpdir) / DAY.isoformat()
+            self.assertEqual(["Tech", "News"], [d.category for d in digests])
+            # La catégorie saine a abouti jusqu'à l'audio.
+            self.assertIsNotNone(digests[0].audio_path)
+            self.assertEqual(["item-tech"], [a.item_id for a in digests[0].selected])
+            # La catégorie en échec rend un digest « interrompu », journalisé comme tel.
+            self.assertEqual([], digests[1].articles)
+            self.assertIn("interrompue", digests[1].summary_text)
+            journal = json.loads((jour / "news.log.json").read_text(encoding="utf-8"))
+            self.assertEqual("interrompu", journal["resultat"]["statut"])
+            # Ses articles ne sont pas marqués lus : ils seront repris au prochain passage.
+            self.assertEqual(["item-tech"], [a.item_id for a in client.marked_as_read])
+
+
+class DigestPartielPasEnvoyeTests(unittest.TestCase):
+    """Un digest partiel ne part jamais par email : log des catégories + alerte admin.
+
+    Une catégorie interrompue rend la journée incomplète ; envoyer quand même les
+    catégories saines ferait croire à une veille complète. Le marqueur « interrompu »
+    reste dans le journal de la catégorie, mais l'email, lui, ne part pas.
+    """
+
+    class ClientQuiCasse(FakeFreshRSSClient):
+        def fetch_daily_articles(self, category, day):
+            if category == "News":
+                raise RuntimeError("FreshRSS injoignable")
+            return super().fetch_daily_articles(category, day)
+
+    def _run(self, tmpdir, alerte=None, client=None, send_email=True):
+        if client is None:
+            client = self.ClientQuiCasse(
+                {"Tech": [make_article(item_id="item-tech")], "News": []}
+            )
+        email = FakeEmailSender()
+        service = DigestService(
+            config=make_config(tmpdir),
+            freshrss_client=client,
+            summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+            audio_generator=FakeAudioGenerator(),
+            email_sender=email,
+            scorer=FakeScorer(
+                [
+                    {"id": "item-tech", "score": 9, "thematique": "cyber", "angle": "a"},
+                    {"id": "item-news", "score": 9, "thematique": "cyber", "angle": "a"},
+                ]
+            ),
+            cache_scoring=FakeCacheScoring(),
+            alerte=alerte,
+        )
+        with mock.patch("rssresume.digest.console.error") as erreur:
+            digests = service.run(DAY, send_email=send_email)
+        return digests, email, erreur, client
+
+    def test_un_digest_partiel_n_appelle_pas_l_envoi_d_email(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            alerte = mock.Mock()
+
+            digests, email, erreur, client = self._run(tmpdir, alerte=alerte)
+
+            # Aucun envoi : le digest est partiel.
+            self.assertEqual([], email.messages)
+            # Le log dit quelles catégories ont échoué.
+            lignes = " ".join(str(call.args[0]) for call in erreur.call_args_list)
+            self.assertIn("non envoyé", lignes)
+            self.assertIn("News", lignes)
+            # L'avertissement à l'exploitant est émis, avec les mêmes catégories.
+            alerte.notifier_digest_partiel.assert_called_once_with(DAY, ["News"])
+            # Le marqueur « interrompu » reste dans le journal de la catégorie.
+            journal = json.loads(
+                (pathlib.Path(tmpdir) / DAY.isoformat() / "news.log.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual("interrompu", journal["resultat"]["statut"])
+
+    def test_sans_alerte_configuree_le_log_suffit(self):
+        """Sans adresse d'exploitant, pas de collaborateur : la journée ne plante pas."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            digests, email, erreur, client = self._run(tmpdir, alerte=None)
+
+            self.assertEqual([], email.messages)
+            lignes = " ".join(str(call.args[0]) for call in erreur.call_args_list)
+            self.assertIn("News", lignes)
+
+    def test_une_journee_complete_envoie_l_email(self):
+        """Le garde-fou symétrique : sans catégorie interrompue, l'email part."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = FakeFreshRSSClient(
+                {
+                    "Tech": [make_article(item_id="item-tech")],
+                    "News": [make_article(category="News", item_id="item-news")],
+                }
+            )
+            alerte = mock.Mock()
+
+            digests, email, erreur, client = self._run(tmpdir, alerte=alerte, client=client)
+
+            self.assertEqual(1, len(email.messages))
+            alerte.notifier_digest_partiel.assert_not_called()
+
+
+class CertfrHorsFusionTests(unittest.TestCase):
+    """La catégorie déterministe CERT-FR est gérée à part : hors de la passe de fusion.
+
+    Elle ouvre le digest et l'email (première dans l'ordre), mais un avis CERT-FR et un
+    article de veille de même URL ne fusionnent pas : chacun reste dans sa catégorie,
+    aucun des deux ne disparaît derrière l'autre.
+    """
+
+    CATEGORIE = "1 - Alertes et avis CERT-FR ANSSI"
+    URL_COMMUNE = "https://example.com/faille"
+
+    def _avis(self, titre, contenu="", item_id="avis-1", url=None):
+        return dataclasses.replace(
+            make_article(category=self.CATEGORIE, title=titre, item_id=item_id),
+            content_text=contenu,
+            url=url or f"https://www.cert.ssi.gouv.fr/avis/{item_id}/",
+            feed_title="CERT-FR - Avis de securite",
+        )
+
+    def _service(self, tmpdir, articles_by_category):
+        base = make_config(tmpdir)
+        config = AppConfig(
+            **{
+                **base.__dict__,
+                "categories": ["Tech", "News", self.CATEGORIE],
+                "certfr_categories": [self.CATEGORIE],
+            }
+        )
+        return DigestService(
+            config=config,
+            freshrss_client=FakeFreshRSSClient(articles_by_category),
+            summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+            audio_generator=FakeAudioGenerator(),
+            email_sender=FakeEmailSender(),
+            certfr_service=certfr.CertfrService(
+                certfr.Stack([certfr.Composant("Keycloak", ["RH-SSO"])])
+            ),
+        )
+
+    def test_la_categorie_deterministe_ouvre_le_digest_sans_fusionner(self):
+        """Même URL qu'un article Tech : l'avis reste en CERT-FR, l'article en Tech."""
+        avis = self._avis(
+            "Multiples vulnérabilités dans Keycloak (25 août 2026)",
+            url=self.URL_COMMUNE,
+        )
+        tech = dataclasses.replace(make_article(item_id="item-tech"), url=self.URL_COMMUNE)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service = self._service(
+                tmpdir, {"Tech": [tech], "News": [], self.CATEGORIE: [avis]}
+            )
+
+            digests = service.run(DAY, send_email=False)
+
+            # Toujours première dans le digest, mais hors de la passe de fusion.
+            self.assertEqual(
+                [self.CATEGORIE, "Tech", "News"], [d.category for d in digests]
+            )
+            self.assertEqual([avis.item_id], [a.item_id for a in digests[0].selected])
+            self.assertEqual(["item-tech"], [a.item_id for a in digests[1].selected])
+            # Aucune fusion inter-catégories n'est journalisée (le fichier n'existe
+            # que s'il a quelque chose à dire, d'où le repli sur une liste vide).
+            journee_path = pathlib.Path(tmpdir) / DAY.isoformat() / "journee.json"
+            fusions = (
+                json.loads(journee_path.read_text(encoding="utf-8"))["fusions"]
+                if journee_path.exists()
+                else []
+            )
+            self.assertEqual([], fusions)
+
+    def test_deux_avis_certfr_de_meme_url_ne_fusionnent_pas(self):
+        """Gérée à part, la catégorie déterministe n'est pas fusionnée, même en interne."""
+        avis_1 = self._avis(
+            "Multiples vulnérabilités dans Keycloak (25 août 2026)",
+            item_id="avis-1",
+            url=self.URL_COMMUNE,
+        )
+        avis_2 = self._avis(
+            "Autres vulnérabilités dans Keycloak (26 août 2026)",
+            item_id="avis-2",
+            url=self.URL_COMMUNE,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service = self._service(
+                tmpdir, {"Tech": [], "News": [], self.CATEGORIE: [avis_1, avis_2]}
+            )
+
+            digests = service.run(DAY, send_email=False)
+
+            self.assertEqual(
+                {"avis-1", "avis-2"}, {a.item_id for a in digests[0].articles}
+            )
+
+
+class FusionsDansLaJourneeTests(unittest.TestCase):
+    """Les fusions inter-catégories sont tracées dans le `journee.json` de la journée.
+
+    Un article retiré d'une catégorie parce que son sujet est raconté dans une autre
+    y figure, avec la catégorie de rattachement et l'URL canonique du sujet.
+    """
+
+    URL_COMMUNE = "https://example.com/fait"
+
+    def test_le_json_de_la_journee_indique_la_categorie_de_rattachement(self):
+        tech = dataclasses.replace(
+            make_article(item_id="item-tech", title="Le fait du jour"),
+            url=self.URL_COMMUNE,
+        )
+        news = dataclasses.replace(
+            make_article(category="News", item_id="item-news", title="Le fait du jour, ailleurs"),
+            url=self.URL_COMMUNE,
+        )
+        notes = [
+            {"id": "item-tech", "score": 9, "thematique": "cyber", "angle": "a", "notee": True},
+            {"id": "item-news", "score": 9, "thematique": "cyber", "angle": "a", "notee": True},
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service = DigestService(
+                config=make_config(tmpdir),
+                freshrss_client=FakeFreshRSSClient({"Tech": [tech], "News": [news]}),
+                summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+                audio_generator=FakeAudioGenerator(),
+                email_sender=FakeEmailSender(),
+                scorer=FakeScorer(notes),
+                cache_scoring=FakeCacheScoring(),
+            )
+
+            service.run(DAY, send_email=False)
+
+            jour = pathlib.Path(tmpdir) / DAY.isoformat()
+            journee = json.loads((jour / "journee.json").read_text(encoding="utf-8"))
+
+            fusions = journee["fusions"]
+            self.assertEqual(1, len(fusions))
+            fusion = fusions[0]
+            self.assertEqual("item-news", fusion["item_id"])
+            self.assertEqual("News", fusion["categorie"])
+            self.assertEqual("Tech", fusion["fusionne_dans_categorie"])
+            self.assertEqual("Le fait du jour", fusion["sujet"])
+            self.assertEqual(self.URL_COMMUNE, fusion["sujet_url"])
 
 
 if __name__ == "__main__":

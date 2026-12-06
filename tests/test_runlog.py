@@ -23,7 +23,9 @@ DAY = dt.date(2026, 8, 26)
 USAGE = {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500}
 
 
-def make_article(item_id="item-1", title="Titre"):
+def make_article(item_id="item-1", title=None):
+    # Titre distinct par article : deux titres identiques formeraient un même sujet (BL-029).
+    title = title or f"Titre {item_id}"
     return Article(
         item_id=item_id,
         category="Tech",
@@ -699,6 +701,47 @@ class CertfrJournalTests(unittest.TestCase):
         journal = self._run([self._avis("Multiples vulnérabilités dans Keycloak")])
 
         self.assertIn("touche la stack : Keycloak", journal["resume"])
+
+
+class FusionsJourneeTests(unittest.TestCase):
+    """Le journal de la journée porte les fusions inter-catégories.
+
+    Un article retiré d'une catégorie parce que son sujet est raconté dans une autre
+    doit se relire dans `journee.json`, avec la catégorie de rattachement : c'est la
+    seule trace de la fusion une fois les journaux de catégorie écrits.
+    """
+
+    FUSION = {
+        "item_id": "item-news",
+        "titre": "Le fait du jour, ailleurs",
+        "url": "https://example.com/fait",
+        "categorie": "News",
+        "fusionne_dans_categorie": "Tech",
+        "sujet": "Le fait du jour",
+        "sujet_url": "https://example.com/fait",
+    }
+
+    def test_les_fusions_sont_ecrites_dans_journee_json(self):
+        """Une journée avec des fusions écrit son journal, même sans rien d'autre à dire."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            racine = pathlib.Path(tmpdir)
+            with runlog.day_scope(DAY, racine) as jour:
+                jour.set_fusions([self.FUSION])
+
+            self.assertTrue(jour.worth_writing)
+            ecrit = json.loads((racine / runlog.DAY_LOG_NAME).read_text(encoding="utf-8"))
+            self.assertEqual([self.FUSION], ecrit["fusions"])
+
+    def test_une_journee_sans_fusion_ne_s_ecrit_pas_pour_ca(self):
+        """Sans fusion, ni éphéméride de modèle, ni montage, ni appel : pas de fichier."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            racine = pathlib.Path(tmpdir)
+            with runlog.day_scope(DAY, racine) as jour:
+                pass
+
+            self.assertFalse(jour.worth_writing)
+            self.assertFalse((racine / runlog.DAY_LOG_NAME).exists())
+            self.assertEqual([], jour.as_json()["fusions"])
 
 
 if __name__ == "__main__":

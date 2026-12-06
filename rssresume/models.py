@@ -94,9 +94,9 @@ class Note:
     en quoi l'article compte pour ce profil, est passé au résumeur : c'est
     exactement le contexte qui lui manquait, et il est déjà payé.
 
-    `angle` n'est pas persisté dans FreshRSS : une phrase entière n'est pas un tag.
-    Un score relu du cache revient donc avec un angle vide, ce dont le prompt tient
-    compte. Le score et la thématique, eux, sont mis en tag et survivent.
+    `angle` est persisté avec la note dans le cache de scoring (table `scores` de la
+    base des profils), comme le score et la thématique : une note relue du cache
+    revient entière. Seul le tag FreshRSS `digested` ne porte rien de tout cela.
     """
 
     score: int
@@ -107,6 +107,23 @@ class Note:
 def note_de(article: "Article", notes: dict[str, Note]) -> Note:
     """La note de cet article, une note neutre quand le scoring est désactivé."""
     return notes.get(article.item_id) or Note(score=0)
+
+
+def score_avec_bonus(
+    note: Note, nb_sources: int, bonus_par_source: int, plafond: int = 10
+) -> Note:
+    """La note d'un sujet couvert par `nb_sources` articles, bonus compris.
+
+    Un fait repris par trois flux est objectivement plus important qu'un fait
+    rapporté une fois : chaque source supplémentaire ajoute `bonus_par_source`
+    points, plafonnés à `plafond`. C'est une règle métier sur la note, appliquée
+    en mémoire après le scoring et jamais écrite dans le cache : la note qui y est
+    enregistrée reste celle du modèle, et aucun re-scoring n'est induit.
+    """
+    bonus = max(0, nb_sources - 1) * max(0, bonus_par_source)
+    if not bonus:
+        return note
+    return dataclasses.replace(note, score=min(plafond, note.score + bonus))
 
 
 def groupees_par_thematique(
