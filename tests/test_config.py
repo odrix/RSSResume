@@ -22,6 +22,7 @@ from rssresume.config import (
     ENV_AUDIO_FILE,
     ENV_AUDIO_LIEN,
     ENV_AUDIO_MODE,
+    ENV_BONUS_SOURCES,
     ENV_CERTFR_CATEGORIES,
     ENV_DEBUG,
     ENV_MAIL_TRANSPORT,
@@ -144,6 +145,26 @@ class AppConfigTests(unittest.TestCase):
     def test_from_env_reads_an_injected_profile(self):
         """Le profil est résolu une fois au démarrage, pas à chaque prompt."""
         self.assertEqual("Vigneronne en Anjou.", AppConfig.from_env().profil)
+
+
+class BonusSourcesTests(unittest.TestCase):
+    @mock.patch.dict(os.environ, BASE_ENV, clear=True)
+    def test_the_bonus_defaults_to_one_point_per_extra_source(self):
+        self.assertEqual(1, AppConfig.from_env().bonus_sources)
+
+    @mock.patch.dict(os.environ, {**BASE_ENV, ENV_BONUS_SOURCES: "3"}, clear=True)
+    def test_from_env_reads_the_bonus(self):
+        self.assertEqual(3, AppConfig.from_env().bonus_sources)
+
+    @mock.patch.dict(os.environ, {**BASE_ENV, ENV_BONUS_SOURCES: "-1"}, clear=True)
+    def test_a_negative_bonus_fails_at_startup(self):
+        with self.assertRaises(ValueError):
+            AppConfig.from_env()
+
+    @mock.patch.dict(os.environ, {**BASE_ENV, ENV_BONUS_SOURCES: "beaucoup"}, clear=True)
+    def test_a_non_numeric_bonus_fails_at_startup(self):
+        with self.assertRaises(ValueError):
+            AppConfig.from_env()
 
 
 class DocumentDeProfilTests(unittest.TestCase):

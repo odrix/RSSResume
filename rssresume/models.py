@@ -109,6 +109,23 @@ def note_de(article: "Article", notes: dict[str, Note]) -> Note:
     return notes.get(article.item_id) or Note(score=0)
 
 
+def score_avec_bonus(
+    note: Note, nb_sources: int, bonus_par_source: int, plafond: int = 10
+) -> Note:
+    """La note d'un sujet couvert par `nb_sources` articles, bonus compris.
+
+    Un fait repris par trois flux est objectivement plus important qu'un fait
+    rapporté une fois : chaque source supplémentaire ajoute `bonus_par_source`
+    points, plafonnés à `plafond`. C'est une règle métier sur la note, appliquée
+    en mémoire après le scoring et jamais écrite dans le cache : la note qui y est
+    enregistrée reste celle du modèle, et aucun re-scoring n'est induit.
+    """
+    bonus = max(0, nb_sources - 1) * max(0, bonus_par_source)
+    if not bonus:
+        return note
+    return dataclasses.replace(note, score=min(plafond, note.score + bonus))
+
+
 def groupees_par_thematique(
     articles: Iterable["Article"], notes: dict[str, Note]
 ) -> list["Article"]:

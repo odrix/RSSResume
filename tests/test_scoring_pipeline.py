@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from rssresume.digest import DigestService
-from rssresume.models import Article, Note
+from rssresume.models import Article, Note, score_avec_bonus
 from tests.support import (
     FakeAudioGenerator,
     FakeCacheScoring,
@@ -22,11 +22,12 @@ DAY = dt.date(2026, 8, 23)
 
 
 def make_article(item_id, tags=()):
+    # URL unique par article : deux articles de même URL sont un même sujet (BL-029).
     return Article(
         item_id=item_id,
         category="Tech",
         title=f"Titre {item_id}",
-        url="https://example.com/article",
+        url=f"https://example.com/{item_id}",
         published_at=dt.datetime(2026, 8, 23, 8, 0, tzinfo=dt.timezone.utc),
         feed_title="Feed",
         content_text="Contenu de l'article.",
@@ -453,7 +454,11 @@ class WriteFlagsTests(PipelineHarness, unittest.TestCase):
         self.assertEqual([], client.marked_as_read)
 
     def test_cache_of_earlier_categories_survives_a_later_failure(self):
-        """Une categorie qui casse ne fait pas perdre les scores des precedentes."""
+        """Une categorie qui casse ne fait pas perdre les scores des precedentes.
+
+        Depuis BL-029, l'échec est isolé par catégorie : `run` ne lève plus, la
+        catégorie produit un digest « interrompu » et les autres aboutissent.
+        """
         tech = [make_article("item-1")]
         news = [make_article("item-2")]
 
@@ -468,19 +473,24 @@ class WriteFlagsTests(PipelineHarness, unittest.TestCase):
                 side_effect=[[self.note("item-1", 9)], RuntimeError("API down")]
             )
 
-            with self.assertRaises(RuntimeError):
-                DigestService(
-                    config=config,
-                    freshrss_client=client,
-                    scorer=scorer,
-                    cache_scoring=cache,
-                    summary_generator=mock.Mock(summarize=mock.Mock(return_value="r")),
-                    audio_generator=FakeAudioGenerator(),
-                    email_sender=FakeEmailSender(),
-                ).run(DAY, send_email=False)
+            digests = DigestService(
+                config=config,
+                freshrss_client=client,
+                scorer=scorer,
+                cache_scoring=cache,
+                summary_generator=mock.Mock(summarize=mock.Mock(return_value="r")),
+                audio_generator=FakeAudioGenerator(),
+                email_sender=FakeEmailSender(),
+            ).run(DAY, send_email=False)
 
         self.assertEqual(Note(9, "cyber", "a"), cache.note("item-1", empreinte()))
         self.assertEqual(["item-1"], client.digested)
+        # La catégorie en échec rend un digest interrompu, la journée continue.
+        self.assertEqual(["Tech", "News"], [d.category for d in digests])
+        self.assertIn("interrompue", digests[1].summary_text)
+        self.assertEqual([], digests[1].articles)
+        # Ses articles ne sont pas marqués lus : ils seront repris au prochain passage.
+        self.assertEqual(["item-1"], [a.item_id for a in client.marked_as_read])
 
     def test_default_run_writes_everything(self):
         articles = [make_article("item-1")]
@@ -639,6 +649,82 @@ class NoSelectionMarkerTests(unittest.TestCase):
         self.assertEqual(Note(2, "autre", "a"), cache.note("item-1", empreinte()))
         self.assertEqual([], client.digested)
         self.assertEqual(["item-1"], [a.item_id for a in client.marked_as_read])
+
+
+class ScoreAvecBonusTests(unittest.TestCase):
+    """La règle métier `score_avec_bonus` : un sujet couvert par N sources monte."""
+
+    def test_chaque_source_supplementaire_ajoute_le_bonus(self):
+        note = Note(6, "cyber", "a")
+        self.assertEqual(Note(8, "cyber", "a"), score_avec_bonus(note, 3, 1))
+
+    def test_le_score_est_plafonne(self):
+        self.assertEqual(
+            Note(10, "cyber", "a"), score_avec_bonus(Note(9, "cyber", "a"), 5, 1)
+        )
+        self.assertEqual(
+            Note(8, "cyber", "a"), score_avec_bonus(Note(6, "cyber", "a"), 3, 5, plafond=8)
+        )
+
+    def test_une_seule_source_ne_change_rien(self):
+        note = Note(6, "cyber", "a")
+        self.assertEqual(note, score_avec_bonus(note, 1, 1))
+
+    def test_un_bonus_nul_ne_change_rien(self):
+        note = Note(6, "cyber", "a")
+        self.assertEqual(note, score_avec_bonus(note, 4, 0))
+
+
+class BonusSourcesTests(PipelineHarness, unittest.TestCase):
+    """Le bonus de sources dans le pipeline : appliqué par sujet, avant la sélection."""
+
+    URL_SUJET = "https://example.com/sujet"
+
+    def _articles_meme_sujet(self):
+        return [
+            dataclasses.replace(make_article("item-1"), url=self.URL_SUJET),
+            dataclasses.replace(make_article("item-2"), url=self.URL_SUJET),
+        ]
+
+    def test_un_sujet_multi_sources_recoit_un_score_superieur(self):
+        """Deux articles de même URL à 6 deviennent 7 avec le bonus : ils entrent."""
+        articles = self._articles_meme_sujet()
+        notes = [self.note("item-1", 6), self.note("item-2", 6)]
+
+        _, _, digests = self._run(articles, notes)
+
+        self.assertEqual({"item-1", "item-2"}, {a.item_id for a in digests[0].selected})
+        # Le score en mémoire porte le bonus…
+        self.assertEqual(7, digests[0].notes["item-1"].score)
+        self.assertEqual(7, digests[0].notes["item-2"].score)
+        # …mais le cache enregistre la note du modèle, sans bonus.
+        courant = empreinte()
+        self.assertEqual(Note(6, "cyber", "a"), self.cache.note("item-1", courant))
+        self.assertEqual(Note(6, "cyber", "a"), self.cache.note("item-2", courant))
+
+    def test_sans_bonus_le_meme_sujet_reste_sous_le_seuil(self):
+        articles = self._articles_meme_sujet()
+        notes = [self.note("item-1", 6), self.note("item-2", 6)]
+
+        _, _, digests = self._run(articles, notes, config_overrides={"bonus_sources": 0})
+
+        self.assertEqual([], digests[0].selected)
+
+    def test_le_cache_relu_des_tags_reste_valide_aucun_rescoring_induit(self):
+        """Des notes relues du cache, le bonus s'applique sans réécriture ni re-scoring."""
+        cache = FakeCacheScoring()
+        cache.enregistrer("item-1", empreinte(), Note(6, "cyber", "a"))
+        cache.enregistrer("item-2", empreinte(), Note(6, "cyber", "a"))
+        articles = self._articles_meme_sujet()
+
+        client, scorer, digests = self._run(articles, [], cache=cache)
+
+        scorer.assert_not_called()
+        # Le cache n'est pas réécrit : les deux enregistrements d'avant seulement.
+        self.assertEqual(2, len(cache.enregistrements))
+        # La sélection a pourtant lieu, sur la note relue plus le bonus.
+        self.assertEqual({"item-1", "item-2"}, {a.item_id for a in digests[0].selected})
+        self.assertEqual(["item-1", "item-2"], client.digested)
 
 
 if __name__ == "__main__":

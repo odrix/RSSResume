@@ -266,6 +266,13 @@ def all_excluded_message(category: str, count: int) -> str:
     )
 
 
+def all_merged_message(category: str, count: int) -> str:
+    return (
+        f"{count} article(s) aujourd'hui dans la catégorie {category}, "
+        "tous rattachés à un sujet raconté dans une autre catégorie."
+    )
+
+
 def no_selection_message(category: str, threshold: int) -> str:
     return (
         f"Aucun article retenu aujourd'hui dans la catégorie {category} "

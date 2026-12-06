@@ -13,8 +13,10 @@ from rssresume.models import ORIGINE_MONTAGE, Article, CategoryDigest, Link, Mon
 from rssresume.newsletter import Lettre
 from rssresume.profil import FluxExclus, Securite
 from rssresume.summaries import SummaryGenerator
+from rssresume.tools.text import all_merged_message
 from tests.support import (
     FakeAudioGenerator,
+    FakeCacheScoring,
     FakeEmailSender,
     FakeFreshRSSClient,
     FakeScorer,
@@ -25,11 +27,12 @@ DAY = dt.date(2026, 8, 23)
 
 
 def make_article(category="Tech", title="Nouveau modèle", item_id="item-1"):
+    # URL unique par article : deux articles de même URL sont un même sujet (BL-029).
     return Article(
         item_id=item_id,
         category=category,
         title=title,
-        url="https://example.com/article",
+        url=f"https://example.com/{item_id}",
         published_at=dt.datetime(2026, 8, 23, 8, 0, tzinfo=dt.timezone.utc),
         feed_title="AI Feed",
         content_text="Un nouveau modèle améliore les performances.",
@@ -170,11 +173,11 @@ class DigestServiceTests(unittest.TestCase):
 
             self.assertIn("À lire :", body)
             self.assertIn("Nouveau modèle (AI Feed)", body)
-            self.assertIn("https://example.com/article", body)
+            self.assertIn("https://example.com/item-1", body)
             # La catégorie sans article n'ajoute pas de bloc de liens vide.
             self.assertEqual(1, body.count("À lire :"))
             # Le même lien est cliquable dans la version mise en page.
-            self.assertIn('href="https://example.com/article"', html)
+            self.assertIn('href="https://example.com/item-1"', html)
             self.assertIn("Veille du 23 août 2026", subject)
 
     def test_run_writes_one_directory_per_day(self):
@@ -279,8 +282,8 @@ class LinksTests(unittest.TestCase):
 
         self.assertEqual(
             [
-                Link("Premier", "AI Feed", "https://example.com/article"),
-                Link("Second", "AI Feed", "https://example.com/article"),
+                Link("Premier", "AI Feed", "https://example.com/item-1"),
+                Link("Second", "AI Feed", "https://example.com/item-2"),
             ],
             digest.links,
         )
@@ -487,7 +490,7 @@ class AudioGlobalTests(unittest.TestCase):
 
     def test_by_category_each_category_keeps_its_own_file(self):
         jour, digests, _ = self._run(
-            {"Tech": [make_article()], "News": [make_article(category="News")]},
+            {"Tech": [make_article()], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]},
             "category",
             send_email=False,
         )
@@ -497,7 +500,7 @@ class AudioGlobalTests(unittest.TestCase):
 
     def test_globally_a_single_file_carries_the_whole_day(self):
         jour, digests, _ = self._run(
-            {"Tech": [make_article()], "News": [make_article(category="News")]},
+            {"Tech": [make_article()], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]},
             "global",
             send_email=False,
         )
@@ -517,7 +520,7 @@ class AudioGlobalTests(unittest.TestCase):
 
     def test_the_single_file_is_the_only_attachment(self):
         _, _, sender = self._run(
-            {"Tech": [make_article()], "News": [make_article(category="News")]}, "global"
+            {"Tech": [make_article()], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]}, "global"
         )
 
         _, _, attachments, _ = sender.messages[0]
@@ -534,7 +537,7 @@ class AudioGlobalTests(unittest.TestCase):
         montage.ecrire.return_value = Montage(texte="Bonjour. Voici la journée.")
 
         self._run(
-            {"Tech": [make_article()], "News": [make_article(category="News")]},
+            {"Tech": [make_article()], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]},
             "global",
             montage_service=montage,
             send_email=False,
@@ -750,6 +753,100 @@ class FluxExclusTests(unittest.TestCase):
         self._run(self.JOURNEE, ["NoLimitSecu"])
 
         self.assertEqual(["NoLimitSecu"], self.journal["parametres"]["flux_exclus"])
+
+
+class SujetsInterCategoriesTests(unittest.TestCase):
+    """Deux articles de même URL dans deux catégories ne forment qu'un sujet (BL-029)."""
+
+    URL_COMMUNE = "https://example.com/fait"
+
+    def test_un_sujet_de_meme_url_est_rattache_a_une_seule_categorie(self):
+        tech = dataclasses.replace(
+            make_article(item_id="item-tech", title="Le fait du jour"),
+            url=self.URL_COMMUNE,
+        )
+        news = dataclasses.replace(
+            make_article(category="News", item_id="item-news", title="Le fait du jour, ailleurs"),
+            url=self.URL_COMMUNE,
+        )
+        notes = [
+            {"id": "item-tech", "score": 9, "thematique": "cyber", "angle": "a", "notee": True},
+            {"id": "item-news", "score": 9, "thematique": "cyber", "angle": "a", "notee": True},
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = FakeFreshRSSClient({"Tech": [tech], "News": [news]})
+            service = DigestService(
+                config=make_config(tmpdir),
+                freshrss_client=client,
+                summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+                audio_generator=FakeAudioGenerator(),
+                email_sender=FakeEmailSender(),
+                scorer=FakeScorer(notes),
+                cache_scoring=FakeCacheScoring(),
+            )
+
+            digests = service.run(DAY, send_email=False)
+
+            jour = pathlib.Path(tmpdir) / DAY.isoformat()
+            # Le sujet est rattaché à Tech, la première catégorie : News ne le reprend pas.
+            self.assertEqual({"item-tech", "item-news"}, {a.item_id for a in digests[0].selected})
+            self.assertEqual([], digests[1].selected)
+            self.assertEqual(all_merged_message("News", 1), digests[1].summary_text)
+            self.assertIsNotNone(digests[1].marker_path)
+            # Les deux articles sont bien marqués lus, même celui rattaché à l'autre catégorie.
+            self.assertEqual(
+                {"item-tech", "item-news"}, {a.item_id for a in client.marked_as_read}
+            )
+            # L'email ne montre le lien du sujet qu'une fois.
+            self.assertEqual(1, Lettre.compose(DAY, digests).text.count(self.URL_COMMUNE))
+            # Le journal de la catégorie porte le rattachement au sujet.
+            journal = json.loads((jour / "tech.log.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                {"Le fait du jour"}, {entree["sujet"] for entree in journal["articles"]}
+            )
+
+
+class CategorieInterrompueTests(unittest.TestCase):
+    """L'échec d'une catégorie n'empêche pas les autres d'aboutir (BL-029)."""
+
+    def test_un_echec_de_lecture_produit_un_digest_interrompu_et_continue(self):
+        class ClientQuiCasse(FakeFreshRSSClient):
+            def fetch_daily_articles(self, category, day):
+                if category == "News":
+                    raise RuntimeError("FreshRSS injoignable")
+                return super().fetch_daily_articles(category, day)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = ClientQuiCasse(
+                {"Tech": [make_article(item_id="item-tech")], "News": [make_article(category="News", item_id="item-news", title="Une autre nouvelle")]}
+            )
+            service = DigestService(
+                config=make_config(tmpdir),
+                freshrss_client=client,
+                summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+                audio_generator=FakeAudioGenerator(),
+                email_sender=FakeEmailSender(),
+                scorer=FakeScorer(
+                    [{"id": "item-tech", "score": 9, "thematique": "cyber", "angle": "a"}]
+                ),
+                cache_scoring=FakeCacheScoring(),
+            )
+
+            digests = service.run(DAY, send_email=False)
+
+            jour = pathlib.Path(tmpdir) / DAY.isoformat()
+            self.assertEqual(["Tech", "News"], [d.category for d in digests])
+            # La catégorie saine a abouti jusqu'à l'audio.
+            self.assertIsNotNone(digests[0].audio_path)
+            self.assertEqual(["item-tech"], [a.item_id for a in digests[0].selected])
+            # La catégorie en échec rend un digest « interrompu », journalisé comme tel.
+            self.assertEqual([], digests[1].articles)
+            self.assertIn("interrompue", digests[1].summary_text)
+            journal = json.loads((jour / "news.log.json").read_text(encoding="utf-8"))
+            self.assertEqual("interrompu", journal["resultat"]["statut"])
+            # Ses articles ne sont pas marqués lus : ils seront repris au prochain passage.
+            self.assertEqual(["item-tech"], [a.item_id for a in client.marked_as_read])
 
 
 if __name__ == "__main__":

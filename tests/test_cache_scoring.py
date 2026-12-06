@@ -41,11 +41,12 @@ def _lire(chemin, requete):
 
 
 def make_article(item_id, category="Tech"):
+    # URL unique par article : deux articles de même URL sont un même sujet (BL-029).
     return Article(
         item_id=item_id,
         category=category,
         title=f"Titre {item_id}",
-        url="https://example.com/article",
+        url=f"https://example.com/{item_id}",
         published_at=dt.datetime(2026, 8, 23, 8, 0, tzinfo=dt.timezone.utc),
         feed_title="Feed",
         content_text="Contenu de l'article.",

@@ -13,9 +13,10 @@ import dataclasses
 import datetime as dt
 import pathlib
 
-from rssresume import runlog
+from rssresume import dedoublonnage, runlog
 from rssresume.certfr import CertfrService
 from rssresume.config import AUDIO_MODE_GLOBAL, AppConfig
+from rssresume.dedoublonnage import Sujet
 from rssresume.ephemeride import EphemerideService
 from rssresume.llm import providers
 from rssresume.models import (
@@ -30,6 +31,7 @@ from rssresume.models import (
     SelectionRule,
     groupees_par_thematique,
     note_de,
+    score_avec_bonus,
 )
 from rssresume.montage import MontageService
 from rssresume.newsletter import Abonnement, Lettre
@@ -48,6 +50,7 @@ from rssresume.protocols import (
 from rssresume.tools import console, cve
 from rssresume.tools.text import (
     all_excluded_message,
+    all_merged_message,
     no_article_message,
     no_selection_message,
     slugify,
@@ -121,12 +124,60 @@ class DigestService:
             if not write_tags:
                 console.log("Cache de scoring et tag digested : ignorés (--no-tags)")
 
+            # Toutes les catégories sont lues d'abord, puis fusionnées en sujets sur
+            # la journée entière : c'est entre catégories que les doublons vivent, et
+            # un sujet n'est raconté qu'une fois, par la catégorie à laquelle il est
+            # rattaché. La lecture elle-même est isolée par catégorie : celle qui échoue
+            # n'empêche pas les autres d'aboutir.
+            articles_par_categorie, erreurs_lecture = self._lire_categories(categories, day)
+            sujets = dedoublonnage.fusionner(
+                article
+                for articles in articles_par_categorie.values()
+                for article in articles
+            )
+            sujets_par_categorie: dict[str, list[Sujet]] = {category: [] for category in categories}
+            # Rattaché à la catégorie sous laquelle son premier article a été lu, qui
+            # est `sujet.categorie` en production ; l'article porte sa catégorie FreshRSS.
+            categorie_de = {
+                article.item_id: category
+                for category, articles in articles_par_categorie.items()
+                for article in articles
+            }
+            for sujet in sujets:
+                premiere = categorie_de.get(sujet.articles[0].item_id, sujet.categorie)
+                sujets_par_categorie.setdefault(premiere, []).append(sujet)
+
             # Les notes sont écrites dans le cache catégorie par catégorie : un échec en
             # cours de route ne fait pas perdre les scores déjà calculés, qui seraient
-            # repayés au passage suivant.
-            digests = [
-                self._build_digest(category, day, day_dir, write_tags) for category in categories
-            ]
+            # repayés au passage suivant. Une catégorie qui lève produit un digest
+            # « interrompu » (son journal est écrit par `category_scope`) et la boucle
+            # continue : ses articles ne sont pas marqués lus, ils seront repris.
+            digests = []
+            for category in categories:
+                try:
+                    digests.append(
+                        self._build_digest(
+                            category,
+                            day,
+                            day_dir,
+                            write_tags,
+                            articles=articles_par_categorie.get(category, []),
+                            sujets=sujets_par_categorie.get(category, []),
+                            erreur_lecture=erreurs_lecture.get(category),
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001, une catégorie perdue, pas la journée
+                    console.error(f"[{category}] catégorie interrompue : {exc!r}")
+                    digests.append(
+                        CategoryDigest(
+                            category=category,
+                            articles=[],
+                            summary_text=(
+                                f"Catégorie « {category} » interrompue "
+                                f"({exc.__class__.__name__}) : aucun article traité."
+                            ),
+                        )
+                    )
 
             # Après toutes les catégories, et toujours dans le scope de la journée : le
             # montage comme sa synthèse ne se rattachent à aucune catégorie, et c'est
@@ -247,18 +298,48 @@ class DigestService:
             ]
         return categories
 
+    def _lire_categories(
+        self, categories: list[str], day: dt.date
+    ) -> tuple[dict[str, list[Article]], dict[str, Exception]]:
+        """Lit toutes les catégories de la journée, chacune isolée des autres.
+
+        Renvoie les articles par catégorie, et l'erreur de lecture par catégorie :
+        une catégorie illisible ne bloque pas la journée, elle produira un digest
+        « interrompu ». Lire d'abord, tout fusionner ensuite, est ce qui permet à
+        `dedoublonnage.fusionner` de voir les doublons inter-catégories.
+        """
+        articles_par_categorie: dict[str, list[Article]] = {}
+        erreurs_lecture: dict[str, Exception] = {}
+        for category in categories:
+            try:
+                articles_par_categorie[category] = self._freshrss_client.fetch_daily_articles(
+                    category, day
+                )
+            except Exception as exc:  # noqa: BLE001, la catégorie produira un digest interrompu
+                erreurs_lecture[category] = exc
+                console.error(f"[{category}] lecture des articles interrompue : {exc!r}")
+        return articles_par_categorie, erreurs_lecture
+
     def _build_digest(
         self,
         category: str,
         day: dt.date,
         day_dir: pathlib.Path,
         write_tags: bool = True,
+        articles: list[Article] | None = None,
+        sujets: list[Sujet] | None = None,
+        erreur_lecture: Exception | None = None,
     ) -> CategoryDigest:
         """Construit la catégorie sous son journal : scores, coûts et suivi sont écrits ensuite.
 
         Le journal est ouvert ici et non dans `run` : il est indexé par catégorie, et
         c'est ce qui permet aux appels au fournisseur, partis du fond d'un `LLMProvider`, de
         se ranger sous la bonne, sans que rien n'ait à leur transmettre la catégorie.
+
+        `articles` et `sujets` viennent de `run` : la lecture a eu lieu pour toute la
+        journée d'un coup, et seuls les sujets rattachés à cette catégorie y sont traités.
+        Une `erreur_lecture` est relevée ici, dans le scope, pour que le journal de la
+        catégorie soit bien écrit « interrompu ».
         """
         slug = slugify(category)
         regle = self._config.selection_rule(category)
@@ -268,11 +349,14 @@ class DigestService:
         deterministe = self._config.est_deterministe(category)
         parametres = self._parametres_certfr() if deterministe else self._parametres(regle)
         with runlog.category_scope(category, slug, day, day_dir, parametres) as journal:
+            if erreur_lecture is not None:
+                raise erreur_lecture
             if deterministe:
-                digest = self._build_certfr(category, day, day_dir, slug)
+                digest = self._build_certfr(category, articles or [], day, day_dir, slug)
             else:
                 digest = self._build_category(
-                    category, day, day_dir, slug, write_tags, journal, regle
+                    category, articles or [], day, day_dir, slug, write_tags, journal, regle,
+                    sujets or [],
                 )
             journal.set_digest(digest)
             return digest
@@ -330,7 +414,7 @@ class DigestService:
         }
 
     def _build_certfr(
-        self, category: str, day: dt.date, day_dir: pathlib.Path, slug: str
+        self, category: str, articles: list[Article], day: dt.date, day_dir: pathlib.Path, slug: str
     ) -> CategoryDigest:
         """La catégorie routée hors du pipeline LLM : ni scoring, ni résumé, ni voix.
 
@@ -347,8 +431,10 @@ class DigestService:
 
         Aucun tag n'est écrit non plus : il n'y a ni note à mettre en cache, ni prompt
         dont il faudrait retenir la version.
+
+        Les articles viennent de `run` : la lecture est faite une fois pour toute la
+        journée, et la fusion en sujets a déjà eu lieu.
         """
-        articles = self._freshrss_client.fetch_daily_articles(category, day)
         console.category(category, f"{len(articles)} avis (traitement déterministe)")
 
         if not articles:
@@ -375,19 +461,23 @@ class DigestService:
     def _build_category(
         self,
         category: str,
+        articles: list[Article],
         day: dt.date,
         day_dir: pathlib.Path,
         slug: str,
         write_tags: bool,
         journal: runlog.CategoryJournal,
         regle: SelectionRule,
+        sujets: list[Sujet],
     ) -> CategoryDigest:
-        articles = self._freshrss_client.fetch_daily_articles(category, day)
         console.category(category, f"{len(articles)} article(s)")
-        # `articles` garde toute la journée, pour le marquage lu ; seul ce qui reste ici
-        # est noté et résumé. Les flux exclus d'abord : `--limit` borne ce qui serait
-        # vraiment traité, pas des articles qu'on aurait de toute façon écartés.
-        hors_exclus = self._hors_flux_exclus(articles)
+        # `articles` garde toute la journée, pour le marquage lu ; seuls les articles
+        # des sujets rattachés à cette catégorie sont notés et résumés ici : un sujet
+        # n'est raconté qu'une fois, par une seule catégorie. Les flux exclus d'abord :
+        # `--limit` borne ce qui serait vraiment traité, pas des articles qu'on aurait
+        # de toute façon écartés.
+        articles_rattaches = [article for sujet in sujets for article in sujet.articles]
+        hors_exclus = self._hors_flux_exclus(articles_rattaches)
         articles_a_traiter = hors_exclus
         if self._config.limite_articles is not None:
             articles_a_traiter = articles_a_traiter[:self._config.limite_articles]
@@ -396,10 +486,17 @@ class DigestService:
         if not articles_a_traiter:
             # Aucun article à traiter : marqueur vide, ni résumé IA ni synthèse vocale.
             marker_path = self._write_marker(day_dir, slug)
-            # Des articles reçus, tous de flux exclus, ne font pas une journée vide :
-            # « aucun nouvel article » mentirait au lecteur comme au journal, qui en
-            # compte N. La phrase dit ce qui s'est passé, l'email et `--send-only` la relisent.
-            if articles and not hors_exclus:
+            # Des articles reçus, tous rattachés ailleurs ou de flux exclus, ne font pas
+            # une journée vide : « aucun nouvel article » mentirait au lecteur comme au
+            # journal, qui en compte N. La phrase dit ce qui s'est passé, l'email et
+            # `--send-only` la relisent.
+            if articles and not articles_rattaches:
+                summary_text = all_merged_message(category, len(articles))
+                console.detail(
+                    f"tous rattachés à un sujet d'une autre catégorie : {marker_path.name} "
+                    "(ni IA ni synthèse vocale)"
+                )
+            elif articles and not hors_exclus:
                 summary_text = all_excluded_message(category, len(articles))
                 console.detail(
                     f"tous de flux exclus : {marker_path.name} (ni IA ni synthèse vocale)"
@@ -415,9 +512,16 @@ class DigestService:
             )
 
         notes, new_notes = self._score(articles_a_traiter)
+        # Le bonus de sources s'applique par sujet, après le scoring individuel et
+        # avant la sélection, en mémoire seulement : `new_notes` reste la note du
+        # modèle, c'est elle que le cache enregistrera.
+        notes = self._appliquer_bonus(sujets, notes)
         # Le journal veut toutes les notes, pas seulement celles calculées : c'est la
         # seule vue où un score relu du cache et un score frais se lisent côte à côte.
         journal.set_notes(notes, new_notes)
+        journal.set_sujets(
+            {article.item_id: sujet.titre for sujet in sujets for article in sujet.articles}
+        )
         selection = self._select(articles_a_traiter, notes, regle)
         journal.set_seuil_applique(selection.seuil)
         # Enrichis ici et non chez le résumeur : les avis de vulnérabilité arrivent
@@ -613,6 +717,30 @@ class DigestService:
             if note.get("notee", True)
         }
         return {**notes, **new_notes}, new_notes
+
+    def _appliquer_bonus(self, sujets: list[Sujet], notes: dict[str, Note]) -> dict[str, Note]:
+        """Le bonus « beaucoup de sources en parlent », appliqué par sujet.
+
+        Chaque source supplémentaire d'un sujet ajoute `bonus_sources` points à la
+        note de ses articles, plafonnés à 10. C'est un calcul en mémoire sur les notes
+        lues ou calculées : ni l'empreinte de scoring ni le cache ne changent, une note
+        relue des tags reste valide et aucun re-scoring n'est induit. Sans bonus
+        (`0`), les notes sont rendues telles quelles.
+        """
+        bonus = self._config.bonus_sources
+        if not bonus:
+            return notes
+        avec_bonus = dict(notes)
+        for sujet in sujets:
+            if sujet.nb_sources <= 1:
+                continue
+            for article in sujet.articles:
+                note = avec_bonus.get(article.item_id)
+                if note is not None:
+                    avec_bonus[article.item_id] = score_avec_bonus(
+                        note, sujet.nb_sources, bonus
+                    )
+        return avec_bonus
 
     @staticmethod
     def _to_payload(article: Article) -> dict:

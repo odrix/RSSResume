@@ -266,6 +266,25 @@ class SectionTests(unittest.TestCase):
         self.assertIn('href="https://x.test/a"', lettre.html)
         self.assertIn('href="https://x.test/b"', lettre.html)
 
+    def test_a_link_whose_url_appears_twice_is_shown_once(self):
+        """Un même sujet dans deux sections n'apparaît qu'une fois : première occurrence gardée."""
+        lettre = Lettre.compose(
+            JOUR,
+            [
+                digest(
+                    retenus=[("Faille FortiOS", "https://x.test/a"), ("Doublon", "https://x.test/a")],
+                    veille=[("Rapport", "https://x.test/a")],
+                )
+            ],
+            generated_at=COMPOSEE_LE,
+        )
+
+        self.assertEqual(1, lettre.text.count("https://x.test/a"))
+        self.assertIn("Faille FortiOS", lettre.text)
+        self.assertNotIn("Doublon", lettre.text)
+        self.assertNotIn("Rapport", lettre.text)
+        self.assertEqual(1, lettre.html.count('href="https://x.test/a"'))
+
     def test_an_empty_list_leaves_no_empty_heading(self):
         lettre = Lettre.compose(
             JOUR, [digest(retenus=[("Seul", "https://x.test/a")])], generated_at=COMPOSEE_LE
@@ -398,13 +417,14 @@ class LienSurTests(unittest.TestCase):
     RESUME = "Une faille critique touche Traefik ce matin."
 
     def _lettre(self, url):
+        # URL distincte en veille : un même lien n'apparaît qu'une fois dans la lettre (BL-029).
         return Lettre.compose(
             JOUR,
             [
                 digest(
                     resume=self.RESUME,
                     retenus=[("Multiples vulnérabilités dans Traefik", url)],
-                    veille=[("Rapport de tendances", url)],
+                    veille=[("Rapport de tendances", url + "-veille")],
                 )
             ],
             generated_at=COMPOSEE_LE,
@@ -497,7 +517,7 @@ class LienSurTests(unittest.TestCase):
                 self.assertIn(f'<a href="{url}"', lettre.html)
                 self.assertIn(">Traefik</a>", lettre.html)
                 self.assertIn(f"- Multiples vulnérabilités dans Traefik (Flux A)\n  {url}", lettre.text)
-                self.assertIn(f"- Rapport de tendances (Flux A)\n  {url}", lettre.text)
+                self.assertIn(f"- Rapport de tendances (Flux A)\n  {url}-veille", lettre.text)
 
 
 class PiedTests(unittest.TestCase):

@@ -572,6 +572,9 @@ class CategoryJournal(Journal):
         #: Le seuil réellement appliqué à la journée, repli compris. `None` tant que la
         #: sélection n'a pas eu lieu, une catégorie interrompue avant, notamment.
         self.seuil_applique: int | None = None
+        #: Le sujet auquel chaque article traité est rattaché, {item_id: titre du sujet}.
+        #: Renseigné par `digest.py` ; vide ailleurs, le champ n'apparaît alors pas.
+        self.sujets: dict[str, str] = {}
         self.digest: CategoryDigest | None = None
 
     # -- alimentation ------------------------------------------------------
@@ -588,6 +591,10 @@ class CategoryJournal(Journal):
     def set_notes(self, notes: dict[str, Note], new_notes: dict[str, Note]) -> None:
         self.notes = notes
         self.new_notes = new_notes
+
+    def set_sujets(self, sujets: dict[str, str]) -> None:
+        """Le rattachement de chaque article traité à son sujet, pour le debug."""
+        self.sujets = sujets
 
     def set_digest(self, digest: CategoryDigest) -> None:
         self.digest = digest
@@ -689,7 +696,7 @@ class CategoryJournal(Journal):
 
     def _article(self, article: Article, rangs: dict[str, int]) -> dict:
         note = self.notes.get(article.item_id)
-        return {
+        entree = {
             "item_id": article.item_id,
             "titre": article.title,
             "flux": article.feed_title,
@@ -703,6 +710,11 @@ class CategoryJournal(Journal):
             "retenu": article.item_id in rangs,
             "rang_digest": rangs.get(article.item_id),
         }
+        # Présent seulement quand le rattachement a été renseigné : un journal écrit
+        # sans dédoublonnage ne porte pas le champ.
+        if article.item_id in self.sujets:
+            entree["sujet"] = self.sujets[article.item_id]
+        return entree
 
     def _origine(self, article: Article) -> str:
         """D'où vient la note : calculée à cette exécution, relue des tags, ou absente."""

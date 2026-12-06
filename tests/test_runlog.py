@@ -22,7 +22,9 @@ DAY = dt.date(2026, 8, 26)
 USAGE = {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500}
 
 
-def make_article(item_id="item-1", title="Titre"):
+def make_article(item_id="item-1", title=None):
+    # Titre distinct par article : deux titres identiques formeraient un même sujet (BL-029).
+    title = title or f"Titre {item_id}"
     return Article(
         item_id=item_id,
         category="Tech",
