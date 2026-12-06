@@ -196,7 +196,19 @@
 
 <!-- L'action est explicite : sans elle, le POST garderait `?gabarit=` dans l'adresse, et la
      page rechargée après l'enregistrement ré-appliquerait le gabarit. -->
-<form method="POST" action="/profil?/enregistrer" class="formulaire large carte">
+<form
+	method="POST"
+	action="/profil?/enregistrer"
+	class="formulaire large carte"
+	onsubmit={(e) => {
+		// Le submit a déjà lieu quand ce handler tourne : désactiver les boutons ici
+		// n'annule pas l'envoi. Posé sur le formulaire plutôt que sur le clic du bouton,
+		// qui désactiverait le bouton avant la soumission et l'annulerait.
+		if ((e.submitter as HTMLButtonElement | null)?.formAction?.includes('/apercu')) {
+			apercuEnCours = true;
+		}
+	}}
+>
 	{#if data.gabaritApplique}
 		<!-- Le gabarit d'où part le formulaire est porté par la saisie : l'enregistrement
 		     le garde dans le profil, pour que l'administration le nomme. -->
@@ -402,7 +414,6 @@
 			formaction="/profil?/apercu"
 			class="secondaire"
 			disabled={apercuEnCours}
-			onclick={() => (apercuEnCours = true)}
 		>
 			{#if apercuEnCours}<span class="spinner" aria-hidden="true"></span>{/if}
 			Aperçu
