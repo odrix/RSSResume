@@ -53,6 +53,10 @@
 	let securiteSaisie = $state<Securite | null>(null);
 	let categoriesSaisies = $state<string[] | null>(null);
 
+	/** Vrai quand le formulaire part vers l'aperçu : le bouton « Aperçu » montre un loader
+	 * et les deux boutons sont désactivés, le temps que la page revienne avec le résultat. */
+	let apercuEnCours = $state(false);
+
 	/** Vrai en régime « aucun » quand seules les catégories 1 et 2 (alertes de sécurité,
 	 *  exclues de la journée dans ce régime) sont cochées : le digest serait vide. Dès qu'une
 	 *  autre catégorie est cochée, plus d'avertissement. */
@@ -391,9 +395,18 @@
 	<!-- « Aperçu » poste la même saisie vers l'action nommée, sans enregistrer : le profil
 	     en base ne change pas, et le résultat s'affiche au-dessus de ce formulaire. -->
 	<div class="actions">
-		<button type="submit">Enregistrer</button>
+		<button type="submit" disabled={apercuEnCours}>Enregistrer</button>
 		<span class="espace-actions"></span>
-		<button type="submit" formaction="/profil?/apercu" class="secondaire">Aperçu</button>
+		<button
+			type="submit"
+			formaction="/profil?/apercu"
+			class="secondaire"
+			disabled={apercuEnCours}
+			onclick={() => (apercuEnCours = true)}
+		>
+			{#if apercuEnCours}<span class="spinner" aria-hidden="true"></span>{/if}
+			Aperçu
+		</button>
 		<span class="aide-apercu">
 			L'aperçu vous montre les articles de la veille retenus<br />
 			pour faire votre résumé, selon votre profil.
@@ -514,6 +527,29 @@
 		font-size: 0.75rem;
 		line-height: 1.2;
 		color: var(--texte-secondaire, #666);
+	}
+
+	.spinner {
+		display: inline-block;
+		width: 0.9rem;
+		height: 0.9rem;
+		margin-right: 0.4rem;
+		vertical-align: -0.1rem;
+		border: 2px solid currentColor;
+		border-top-color: transparent;
+		border-radius: 50%;
+		animation: spin 0.7s linear infinite;
+	}
+
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+
+	button:disabled {
+		opacity: 0.6;
+		cursor: wait;
 	}
 
 	.repartir {

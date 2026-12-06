@@ -416,7 +416,7 @@ describe('bloc aperçu de la veille', () => {
 		const apercu = html.indexOf('formaction="/profil?/apercu"');
 		expect(enregistrer).toBeGreaterThan(-1);
 		expect(apercu).toBeGreaterThan(enregistrer);
-		expect(html).toContain('>Aperçu</button>');
+		expect(html).toContain('Aperçu</button>');
 	});
 });
 
