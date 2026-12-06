@@ -388,6 +388,10 @@
 	<div class="actions">
 		<button type="submit">Enregistrer</button>
 		<button type="submit" formaction="/profil?/apercu" class="secondaire">Aperçu</button>
+		<span class="aide-apercu">
+			L'aperçu note la veille avec la saisie en cours,<br />
+			sans rien enregistrer ni marquer comme lu.
+		</span>
 	</div>
 </form>
 
@@ -489,7 +493,14 @@
 
 	.actions {
 		display: flex;
-		gap: 1rem;
+		align-items: center;
+		gap: 1.5rem;
+	}
+
+	.aide-apercu {
+		font-size: 0.75rem;
+		line-height: 1.2;
+		color: var(--texte-secondaire, #666);
 	}
 
 	.repartir {

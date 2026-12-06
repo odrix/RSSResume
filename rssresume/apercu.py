@@ -26,6 +26,7 @@ from rssresume.config import AppConfig
 from rssresume.digest import SCORING_EXCERPT_LENGTH
 from rssresume.external.freshrss import FreshRSSClient
 from rssresume.models import Article, Note
+from rssresume.axes import CLE_AXES
 from rssresume.profil import CLE_CATEGORIES, Lecteur, profil_depuis_dict
 from rssresume.protocols import FreshRSSClientProtocol, ScorerProtocol, ScoringCacheProtocol
 from rssresume.scheduler import ENV_DAYS_BACK, parse_days_back
@@ -73,6 +74,12 @@ class ServiceApercu:
             for categorie in (fiche.document.get(CLE_CATEGORIES) or [])
             if isinstance(categorie, str)
         ]
+        # Une saisie `axes: []` signifie « revenir aux rubriques par défaut », comme dans
+        # `annuaire_sqlite` à l'enregistrement : la clé est omise plutôt qu'une liste vide
+        # envoyée, que `Axes.declares` refuserait (minimum 3 axes).
+        if saisie.get(CLE_AXES) == []:
+            saisie = {cle: valeur for cle, valeur in saisie.items() if cle != CLE_AXES}
+
         profil = profil_depuis_dict(saisie, username, catalogue, username, acquises)
 
         jour = self._jour_score()

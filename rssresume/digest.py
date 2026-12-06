@@ -796,7 +796,7 @@ class DigestService:
         # nouveau, et le journal de la catégorie le montre sans note.
         perdues = [note for note in calculees if not note.get("notee", True)]
         if perdues:
-            console.detail(
+            console.warn(
                 f"scoring : {len(perdues)} article(s) laissé(s) sans note par le modèle, "
                 f"écartés du digest du jour, aucune note enregistrée"
             )
