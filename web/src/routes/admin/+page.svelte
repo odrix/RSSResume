@@ -53,6 +53,25 @@
 		}
 		return [...lignes.values()];
 	});
+
+	// La popup de re-digest : `username` null = « ReDigest Tous ». La date proposée est
+	// hier, la journée que le dernier passage aurait dû raconter.
+	let popup = $state<{ username: string | null } | null>(null);
+	let dateChoisie = $state('');
+	let envoyerCoche = $state(true);
+
+	const enAAAA_MM_JJ = (d: Date) =>
+		`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+	const ouvrirPopup = (username: string | null) => {
+		dateChoisie = enAAAA_MM_JJ(new Date(Date.now() - 86_400_000));
+		envoyerCoche = true;
+		popup = { username };
+	};
+
+	const fermerPopup = () => {
+		popup = null;
+	};
 </script>
 
 <svelte:head>
@@ -86,7 +105,18 @@
 		<p class="message succes" role="status">Le compte de « {form.desactive} » est désactivé : plus de connexion possible, il peut être réactivé.</p>
 	{:else if form && 'reactive' in form}
 		<p class="message succes" role="status">Le compte de « {form.reactive} » est réactivé.</p>
+	{:else if form && 'redigest' in form && form.redigest}
+		{@const redigest = form.redigest}
+		<p class="message succes" role="status">
+			Re-digest du {redigest.date} lancé pour {redigest.username ?? 'tous les profils'}{redigest.envoyer
+				? ', la lettre sera envoyée par mail'
+				: ''}. Il tourne en arrière-plan, cela prend quelques minutes.
+		</p>
 	{/if}
+
+	<p>
+		<button type="button" class="redigest" onclick={() => ouvrirPopup(null)}>ReDigest Tous</button>
+	</p>
 
 	<div class="table-defile">
 		<table class="ligne-unique">
@@ -186,6 +216,9 @@
 									<button type="submit" class="reactiver">Réactiver</button>
 								</form>
 							{/if}
+							{#if ligne.modifieLe !== null}
+								<button type="button" class="redigest" onclick={() => ouvrirPopup(ligne.username)}>ReDigest</button>
+							{/if}
 							{#if ligne.emailCompte || ligne.modifieLe !== null}
 								<form
 									method="POST"
@@ -207,6 +240,52 @@
 			</tbody>
 		</table>
 	</div>
+
+	{#if popup}
+		<div
+			class="fond-modale"
+			onclick={fermerPopup}
+			onkeydown={(e) => e.key === 'Escape' && fermerPopup()}
+			role="presentation"
+		>
+			<div
+				class="modale"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="titre-redigest"
+				tabindex="-1"
+				onclick={(e) => e.stopPropagation()}
+				onkeydown={(e) => e.stopPropagation()}
+			>
+				<form method="POST" action="?/redigest" onsubmit={fermerPopup}>
+					{#if popup.username}
+						<input type="hidden" name="username" value={popup.username} />
+					{/if}
+					<h2 id="titre-redigest">
+						Re-digest{#if popup.username}&nbsp;de «&nbsp;{popup.username}&nbsp;»{/if}
+					</h2>
+					<p class="attenue">
+						La journée choisie est relue en entier (articles lus et non lus), le scoring n'est refait que
+						s'il n'a pas déjà été fait, puis le digest est produit.
+					</p>
+					<p>
+						<label for="redigest-date">Journée à refaire</label>
+						<input id="redigest-date" type="date" name="date" bind:value={dateChoisie} max={enAAAA_MM_JJ(new Date())} required />
+					</p>
+					<p>
+						<label class="case">
+							<input type="checkbox" name="envoyer" bind:checked={envoyerCoche} />
+							envoyer (par mail)
+						</label>
+					</p>
+					<p class="boutons-modale">
+						<button type="submit" class="valider">Valider</button>
+						<button type="button" onclick={fermerPopup}>Annuler</button>
+					</p>
+				</form>
+			</div>
+		</div>
+	{/if}
 {:else if data.onglet === 'stats'}
 	<h2>Usage de la semaine</h2>
 	<ul>
@@ -411,6 +490,77 @@
 	.suppression .reactiver {
 		color: #1d4ed8;
 		border-color: #1d4ed8;
+	}
+
+	/* Le re-digest ouvre une popup, c'est un bouton comme les autres mais en « outlined »
+	 * dans son propre ton, posé à côté des actions de la ligne. */
+	button.redigest {
+		cursor: pointer;
+		background: var(--surface);
+		border: 3px solid #0f766e;
+		color: #0f766e;
+		font: 900 1rem/1 Arial, Helvetica, sans-serif;
+		padding: 0.75rem 1rem;
+		text-transform: uppercase;
+		margin-left: 0.5rem;
+	}
+
+	.fond-modale {
+		position: fixed;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.45);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		z-index: 10;
+	}
+
+	.modale {
+		background: var(--surface);
+		color: var(--texte);
+		border: 3px solid var(--bord);
+		box-shadow: var(--ombre);
+		padding: 1.5rem;
+		max-width: 32rem;
+	}
+
+	.modale h2 {
+		margin-top: 0;
+	}
+
+	.modale input[type='date'] {
+		font: inherit;
+		padding: 0.4rem;
+		border: 3px solid var(--bord);
+		background: var(--surface);
+		color: var(--texte);
+		margin-left: 0.5rem;
+	}
+
+	.modale .case {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.boutons-modale {
+		display: flex;
+		gap: 0.75rem;
+	}
+
+	.boutons-modale button {
+		cursor: pointer;
+		background: var(--surface);
+		border: 3px solid var(--bord);
+		color: var(--texte);
+		font: 900 1rem/1 Arial, Helvetica, sans-serif;
+		padding: 0.75rem 1rem;
+		text-transform: uppercase;
+	}
+
+	.boutons-modale .valider {
+		background: var(--texte);
+		color: var(--surface);
 	}
 
 	.visuellement-cache {

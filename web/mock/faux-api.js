@@ -163,6 +163,10 @@ export class FausseApi {
 	/** Ce que `GET /api/v1/profils/{u}/couts` rend ; absent, un coût nul et complet est servi.
 	 * @type {Map<string, { couts_7j: object, couts_30j: object }>} */
 	couts = new Map();
+	/** Les re-digests demandés (`POST …/redigester`), pour les tests ; `username` à `null`
+	 * pour la route « tous profils ».
+	 * @type {{ username: string | null, jour: string, envoyer: boolean }[]} */
+	redigests = [];
 	#rangRetour = 0;
 
 	/** @param {string} jeton */
@@ -212,6 +216,15 @@ export class FausseApi {
 			}
 			if (requete.method !== 'POST') return erreur(405, 'méthode non prise en charge');
 			return this.#voterParLien(await lireJson(requete), lecture);
+		}
+		if (morceaux[0] === 'api' && morceaux[1] === 'v1' && morceaux[2] === 'journees' && morceaux.length === 5 && morceaux[4] === 'redigester') {
+			// Route « tous profils » : le re-digest part en arrière-plan, 202 dit ce qui a été demandé.
+			if (requete.method !== 'POST') return erreur(405, 'méthode non prise en charge');
+			if (!/^\d{4}-\d{2}-\d{2}$/.test(morceaux[3] ?? '')) return erreur(404, 'Journée introuvable.');
+			const corps = await lireJson(requete);
+			if (typeof corps?.envoyer !== 'boolean') return erreur(422, '« envoyer » est un booléen.');
+			this.redigests.push({ username: null, jour: morceaux[3], envoyer: corps.envoyer });
+			return json(202, { jour: morceaux[3], envoyer: corps.envoyer, tous: true });
 		}
 		if (morceaux[0] === 'api' && morceaux[1] === 'v1' && morceaux[2] === 'usage') {
 			if (requete.method !== 'GET') return erreur(405, 'méthode non prise en charge');
@@ -296,6 +309,20 @@ export class FausseApi {
 			}
 			if (methode === 'PUT') return this.#enregistrerRetour(username, date, await lireJson(requete));
 			return erreur(405, 'méthode non prise en charge');
+		} else if (sous === 'journees' && date !== undefined && quoi === 'redigester' && nom === undefined) {
+			// Comme l'API : le re-digest part en arrière-plan, la réponse 202 ne dit que
+			// ce qui a été demandé. Le profil doit exister, la date être une AAAA-MM-JJ.
+			if (!this.profils.has(username) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+				return erreur(404, 'Journée introuvable.');
+			}
+			if (methode !== 'POST') return erreur(405, 'méthode non prise en charge');
+			const corps = await lireJson(requete);
+			if (typeof corps?.envoyer !== 'boolean') return erreur(422, '« envoyer » est un booléen.');
+			if (this.profils.get(username)?.desactive === true) {
+				return erreur(409, `Le profil « ${username} » est désactivé, aucun re-digest.`);
+			}
+			this.redigests.push({ username, jour: date, envoyer: corps.envoyer });
+			return json(202, { username, jour: date, envoyer: corps.envoyer });
 		} else if (sous === 'journees' && methode === 'GET') {
 			if (!this.profils.has(username)) {
 				if (this.journeesDeDemo && MOTIF_USERNAME.test(username)) this.#semerProfilDemo(username);

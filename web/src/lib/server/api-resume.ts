@@ -262,6 +262,22 @@ export class ClientApiResume {
 		return this.#json('GET', '/api/v1/retours');
 	}
 
+	/** Refaire le digest d'une journée passée pour un profil (admin seulement côté site) :
+	 * l'API relit les articles lus et non lus, ne rescore que ce qui n'a pas de note en
+	 * cache, refait le digest, et envoie la lettre si `envoyer`. Le travail tourne en
+	 * arrière-plan côté API : la réponse `202` arrive tout de suite. */
+	redigester(username: string, date: string, envoyer: boolean): Promise<{ username: string; jour: string; envoyer: boolean }> {
+		return this.#json('POST', `${this.#profil(username)}/journees/${encodeURIComponent(date)}/redigester`, {
+			envoyer
+		});
+	}
+
+	/** Refaire le digest d'une journée pour **tous** les profils en une seule tournée
+	 * d'arrière-plan (« ReDigest Tous » de l'administration). */
+	redigesterTous(date: string, envoyer: boolean): Promise<{ jour: string; envoyer: boolean; tous: true }> {
+		return this.#json('POST', `/api/v1/journees/${encodeURIComponent(date)}/redigester`, { envoyer });
+	}
+
 	/** Gardés en mémoire quelques minutes : chaque visite anonyme de l'inscription les
 	 * demande, deux fois sur une erreur de formulaire, alors que le catalogue ne bouge
 	 * presque jamais. Une erreur n'est pas gardée : l'appel suivant réessaie. */

@@ -230,6 +230,28 @@ renvoyer l'email :
   le site n'en fait alors pas un lien, et refait le même contrôle de son côté.
 - `404` → profil ou journée inconnus, date mal formée.
 
+### `POST /api/v1/profils/{username}/journees/{date}/redigester`
+
+Refaire le digest d'une journée passée pour un profil (administration du site). La tournée
+relie les articles **lus et non lus**, ne rescore que ce qui n'a pas de note en cache,
+refait le digest, et envoie la lettre quand `envoyer` est vrai.
+
+Corps : `{"envoyer": true}` (booléen exigé).
+
+- `202` → le re-digest tourne en arrière-plan (des minutes), la réponse dit seulement ce
+  qui a été demandé : `{"username": "bea", "jour": "2026-12-06", "envoyer": true}`
+- `404` → profil inconnu, date mal formée
+- `409` → profil désactivé, ou un re-digest déjà en cours
+- `422` → corps mal formé
+
+### `POST /api/v1/journees/{date}/redigester`
+
+La même chose pour **tous les profils** en une seule tournée d'arrière-plan (« ReDigest
+Tous »). Corps `{"envoyer": bool}`.
+
+- `202` → `{"jour": "2026-12-06", "envoyer": true, "tous": true}`
+- `404` → date mal formée ; `409` → un re-digest déjà en cours ; `422` → corps mal formé
+
 ### `GET /api/v1/passage`
 
 → `200`, l'heure du passage quotidien et le prochain, lus des mêmes variables que le

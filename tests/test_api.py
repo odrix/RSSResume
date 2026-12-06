@@ -14,6 +14,7 @@ import pathlib
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -38,6 +39,7 @@ from rssresume.desabonnement import OBJET_DESABONNEMENT, Desabonnement, Signatai
 from rssresume.liens import lien_sur
 from rssresume.newsletter import Lettre
 from rssresume.profil import ENV_PROFILES_DB
+from rssresume.redigest import Redigesteur
 from rssresume.retours import LONGUEUR_MAX_COMMENTAIRE, OBJET_RETOUR, LienRetour
 from rssresume.scheduler import DailySchedule
 from tests.support import make_config
@@ -1249,6 +1251,98 @@ class CoutsApiTests(ServeurTestCase):
         self.assertEqual(200, statut)
         self.assertIsNone(corps["couts_7j"]["total"])
         self.assertIn("modele-maison", corps["couts_7j"]["modeles_sans_tarif"])
+
+
+class RedigestTests(ServeurTestCase):
+    """`POST /api/v1/profils/{username}/journees/{date}/redigester` : rejouer une journée.
+
+    Le lanceur est remplacé par un bouchon : aucun appel FreshRSS ni fournisseur dans
+    ces tests, on vérifie le contrat (statuts, corps) et ce qui est demandé au lanceur.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.appels = []
+        self.termine = threading.Event()
+        self._gate = threading.Event()
+
+        def lanceur(username, jour, envoyer):
+            self.appels.append((username, jour, envoyer))
+            self._gate.wait()  # le tearDown ouvre la porte, un test peut la fermer pour bloquer
+            self.termine.set()
+            return []
+
+        self.redigesteur = Redigesteur(lanceur=lanceur)
+        self.serveur.application = ApplicationApi(
+            JETON, self.annuaire, Sorties(self.sortie), redigesteur=self.redigesteur
+        )
+        self.json("POST", "/api/v1/profils", {"username": "bea", "profil": "Veille", "stack": [], "email": [], "prenom": ""})
+
+    def tearDown(self):
+        self._gate.set()  # débloque un lanceur resté en attente
+        super().tearDown()
+
+    def test_redigest_accepted_and_run_in_background(self):
+        self._gate.set()
+        statut, corps = self.json("POST", "/api/v1/profils/bea/journees/2026-12-06/redigester", {"envoyer": True})
+        self.assertEqual(202, statut)
+        self.assertEqual({"username": "bea", "jour": "2026-12-06", "envoyer": True}, corps)
+        self.assertTrue(self.termine.wait(timeout=5))
+        self.assertEqual([("bea", datetime.date(2026, 12, 6), True)], self.appels)
+
+    def test_redigest_without_sending(self):
+        self._gate.set()
+        statut, corps = self.json("POST", "/api/v1/profils/bea/journees/2026-12-04/redigester", {"envoyer": False})
+        self.assertEqual(202, statut)
+        self.assertEqual(False, corps["envoyer"])
+        self.assertTrue(self.termine.wait(timeout=5))
+        self.assertEqual([("bea", datetime.date(2026, 12, 4), False)], self.appels)
+
+    def test_only_one_redigest_at_a_time(self):
+        self._gate.clear()  # le premier lanceur bloque sur la porte, le verrou est tenu
+        try:
+            statut, _ = self.json("POST", "/api/v1/profils/bea/journees/2026-12-06/redigester", {"envoyer": True})
+            self.assertEqual(202, statut)
+            for _ in range(100):  # attendre que le fil ait pris le verrou
+                if self.appels:
+                    break
+                time.sleep(0.01)
+            statut, corps = self.json("POST", "/api/v1/profils/bea/journees/2026-12-06/redigester", {"envoyer": True})
+            self.assertEqual(409, statut)
+            self.assertIn("déjà en cours", corps["erreur"])
+            self.assertEqual(1, len(self.appels))
+        finally:
+            self._gate.set()
+        self.assertTrue(self.termine.wait(timeout=5))
+
+    def test_unknown_profile_day_and_bad_bodies_are_refused(self):
+        self.assertEqual(404, self.json("POST", "/api/v1/profils/inconnu/journees/2026-12-06/redigester", {"envoyer": True})[0])
+        self.assertEqual(404, self.json("POST", "/api/v1/profils/bea/journees/6-dec/redigester", {"envoyer": True})[0])
+        self.assertEqual(422, self.json("POST", "/api/v1/profils/bea/journees/2026-12-06/redigester", ["envoyer"])[0])
+        self.assertEqual(422, self.json("POST", "/api/v1/profils/bea/journees/2026-12-06/redigester", {"envoyer": "oui"})[0])
+        self.assertEqual(422, self.json("POST", "/api/v1/profils/bea/journees/2026-12-06/redigester", {})[0])
+        self.assertEqual(405, self.appel("GET", "/api/v1/profils/bea/journees/2026-12-06/redigester")[0])
+        self.assertEqual([], self.appels)
+
+    def test_redigest_all_profiles_in_one_background_run(self):
+        self._gate.set()
+        self.json("POST", "/api/v1/profils", {"username": "cle", "profil": "Veille", "stack": [], "email": [], "prenom": ""})
+        statut, corps = self.json("POST", "/api/v1/journees/2026-12-06/redigester", {"envoyer": True})
+        self.assertEqual(202, statut)
+        self.assertEqual({"jour": "2026-12-06", "envoyer": True, "tous": True}, corps)
+        self.assertTrue(self.termine.wait(timeout=5))
+        # `None` : le lanceur sert tout l'annuaire, comme un passage sans `--profil`.
+        self.assertEqual([(None, datetime.date(2026, 12, 6), True)], self.appels)
+        self.assertEqual(405, self.appel("GET", "/api/v1/journees/2026-12-06/redigester")[0])
+        self.assertEqual(422, self.json("POST", "/api/v1/journees/2026-12-06/redigester", {"envoyer": 1})[0])
+        self.assertEqual(404, self.json("POST", "/api/v1/journees/bidon/redigester", {"envoyer": True})[0])
+
+    def test_a_desactivated_profile_is_not_redigested(self):
+        self.json("PUT", "/api/v1/profils/bea", {"desactive": True})
+        statut, corps = self.json("POST", "/api/v1/profils/bea/journees/2026-12-06/redigester", {"envoyer": True})
+        self.assertEqual(409, statut)
+        self.assertIn("désactivé", corps["erreur"])
+        self.assertEqual([], self.appels)
 
 
 if __name__ == "__main__":

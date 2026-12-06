@@ -23,7 +23,8 @@ from rssresume.annuaire_sqlite import (
 )
 from rssresume.api.sorties import Sorties, date_valide
 from rssresume.desabonnement import Demande, Desabonnement, JetonInvalide
-from rssresume.profil import ChampInvalide, username_valide, valider_username
+from rssresume.profil import CLE_DESACTIVE, ChampInvalide, username_valide, valider_username
+from rssresume.redigest import Redigesteur
 from rssresume.retours import LIMITE_LISTE_RETOURS, JourneeVisee, LienRetour, Retour
 from rssresume.scheduler import DailySchedule
 from rssresume.tools import console
@@ -93,6 +94,7 @@ class Route:
         gabarits=None,
         desabonnement: Desabonnement | None = None,
         lien_retour: LienRetour | None = None,
+        redigesteur: Redigesteur | None = None,
     ):
         self.annuaire = annuaire
         self.sorties = sorties
@@ -100,6 +102,7 @@ class Route:
         self.gabarits = gabarits
         self.desabonnement = desabonnement
         self.lien_retour = lien_retour
+        self.redigesteur = redigesteur
 
     def parametres(self, chemin: str) -> list[str] | None:
         """Les segments variables décodés, si `chemin` est de cette forme ; sinon `None`."""
@@ -458,6 +461,61 @@ class RouteJournee(Route):
         requete.repondre_json(200, contenu.en_json())
 
 
+class RouteRedigest(Route):
+    """`/api/v1/profils/{username}/journees/{date}/redigester` : refaire le digest d'une journée.
+
+    Appelée par l'administration du site pour rejouer une journée passée : la tournée
+    relit les articles lus et non lus, ne rescore que ce qui n'a pas de note en cache,
+    refait le digest, et envoie la lettre quand le corps porte `{"envoyer": true}`.
+
+    Le travail dure des minutes : la réponse part tout de suite (`202`), le re-digest
+    tourne en arrière-plan. Un seul à la fois : `409` sinon. Un profil désactivé n'est
+    pas rejoué : `409` aussi, la tournée ne le servirait plus de toute façon.
+    """
+
+    motif = re.compile(re.escape(PREFIXE) + r"/profils/([^/]+)/journees/([^/]+)/redigester")
+    methodes = ("POST",)
+
+    def post(self, requete, username, date):
+        fiche = self.fiche(username)
+        jour = _jour(date)
+        corps = requete.corps_json()
+        if not isinstance(corps, dict):
+            raise ErreurApi(422, "Un objet JSON est attendu.")
+        envoyer = corps.get("envoyer")
+        if not isinstance(envoyer, bool):
+            raise ErreurApi(422, "« envoyer » est un booléen.")
+        if fiche.document.get(CLE_DESACTIVE) is True:
+            raise ErreurApi(409, f"Le profil « {username} » est désactivé, aucun re-digest.")
+        if self.redigesteur is None or not self.redigesteur.lancer(username, jour, envoyer):
+            raise ErreurApi(409, "Un re-digest est déjà en cours, réessayez dans quelques minutes.")
+        requete.repondre_json(202, {"username": username, "jour": jour.isoformat(), "envoyer": envoyer})
+
+
+class RouteRedigestTous(Route):
+    """`/api/v1/journees/{date}/redigester` : refaire le digest d'une journée pour tous les profils.
+
+    Même travail que `RouteRedigest`, mais pour tout l'annuaire en une seule tournée
+    d'arrière-plan (« ReDigest Tous » de l'administration) : un seul verrou, et les
+    profils sont servis les uns après les autres comme un passage ordinaire.
+    """
+
+    motif = re.compile(re.escape(PREFIXE) + r"/journees/([^/]+)/redigester")
+    methodes = ("POST",)
+
+    def post(self, requete, date):
+        jour = _jour(date)
+        corps = requete.corps_json()
+        if not isinstance(corps, dict):
+            raise ErreurApi(422, "Un objet JSON est attendu.")
+        envoyer = corps.get("envoyer")
+        if not isinstance(envoyer, bool):
+            raise ErreurApi(422, "« envoyer » est un booléen.")
+        if self.redigesteur is None or not self.redigesteur.lancer(None, jour, envoyer):
+            raise ErreurApi(409, "Un re-digest est déjà en cours, réessayez dans quelques minutes.")
+        requete.repondre_json(202, {"jour": jour.isoformat(), "envoyer": envoyer, "tous": True})
+
+
 class RoutePassage(Route):
     """`/api/v1/passage` : l'heure du passage quotidien, et le prochain.
 
@@ -646,6 +704,8 @@ ROUTES = (
     RouteProfil,
     RouteJournees,
     RouteJournee,
+    RouteRedigest,
+    RouteRedigestTous,
     RouteRetourJournee,
     RouteCoutsProfil,
     RouteAudio,

@@ -30,6 +30,14 @@ function evenementSuppression(utilisateur: Utilisateur | null, username: string)
 	return { request: requete, locals: { utilisateur }, url: new URL('https://site.test/admin') } as never;
 }
 
+/** L'événement d'un POST de l'action `?/redigest` avec les champs donnés. */
+function evenementRedigest(utilisateur: Utilisateur | null, champs: Record<string, string>) {
+	const formulaire = new FormData();
+	for (const [cle, valeur] of Object.entries(champs)) formulaire.set(cle, valeur);
+	const requete = new Request('https://site.test/admin?/redigest', { method: 'POST', body: formulaire });
+	return { request: requete, locals: { utilisateur }, url: new URL('https://site.test/admin') } as never;
+}
+
 function rendre(data: unknown): string {
 	return render(Page, { props: { data } } as unknown as Parameters<typeof render<typeof Page>>[1]).body;
 }
@@ -547,6 +555,88 @@ describe('/admin, désactiver / réactiver / supprimer un compte', () => {
 
 		expect(await actions.supprimer(evenementSuppression(admin, 'chef'))).toMatchObject({ status: 403 });
 		expect(await actions.desactiver(evenementSuppression(admin, 'chef'))).toMatchObject({ status: 403 });
+	});
+
+	it('lance un re-digest pour un compte, avec la date et la case « envoyer »', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+
+		const resultat = (await actions.redigest(evenementRedigest(admin, { username: 'bea', date: '2026-12-06', envoyer: 'on' }))) as {
+			redigest: { date: string; envoyer: boolean; username: string };
+		};
+
+		expect(resultat).toEqual({ redigest: { date: '2026-12-06', envoyer: true, username: 'bea' } });
+		expect(env.fausseApi.redigests).toEqual([{ username: 'bea', jour: '2026-12-06', envoyer: true }]);
+		const requete = env.fausseApi.requetes.find((r) => r.url.includes('/redigester'))!;
+		expect(requete.method).toBe('POST');
+		expect(new URL(requete.url).pathname).toBe('/api/v1/profils/bea/journees/2026-12-06/redigester');
+	});
+
+	it('lance un re-digest sans envoi quand la case n’est pas cochée, et un « ReDigest Tous » sans username', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+
+		await actions.redigest(evenementRedigest(admin, { username: 'bea', date: '2026-12-04' }));
+		expect(env.fausseApi.redigests).toEqual([{ username: 'bea', jour: '2026-12-04', envoyer: false }]);
+
+		const tous = (await actions.redigest(evenementRedigest(admin, { date: '2026-12-06', envoyer: 'on' }))) as {
+			redigest: { username: null };
+		};
+		expect(tous.redigest.username).toBeNull();
+		expect(env.fausseApi.redigests[1]).toEqual({ username: null, jour: '2026-12-06', envoyer: true });
+		const requete = env.fausseApi.requetes.filter((r) => r.url.includes('/redigester'))[1];
+		expect(new URL(requete.url).pathname).toBe('/api/v1/journees/2026-12-06/redigester');
+	});
+
+	it('refuse une date absente ou inexistante, sans appeler l’API', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+
+		for (const date of ['', '6-dec', '2026-13-40', '2026-02-30']) {
+			const resultat = (await actions.redigest(evenementRedigest(admin, { username: 'bea', date }))) as {
+				status: number;
+				data: { message: string };
+			};
+			expect(resultat.status).toBe(422);
+			expect(resultat.data.message).toContain('AAAA-MM-JJ');
+		}
+		expect(env.fausseApi.redigests).toEqual([]);
+	});
+
+	it('remonte le refus de l’API (profil inconnu, re-digest déjà en cours)', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+
+		const inconnu = (await actions.redigest(evenementRedigest(admin, { username: 'inconnu', date: '2026-12-06' }))) as {
+			status: number;
+			data: { message: string };
+		};
+		expect(inconnu.status).toBe(404);
+		expect(inconnu.data.message).toContain('2026-12-06');
+		expect(env.fausseApi.redigests).toEqual([]);
+
+		await env.api.definirDesactive('bea', true);
+		const desactive = (await actions.redigest(evenementRedigest(admin, { username: 'bea', date: '2026-12-06' }))) as {
+			status: number;
+			data: { message: string };
+		};
+		expect(desactive.status).toBe(409);
+		expect(desactive.data.message).toContain('désactivé');
+	});
+
+	it("n'est pas ouvert à un membre", async () => {
+		const membre = await env.creerConfirme('bea@example.com', 'bea');
+		expect(isHttpError(await leve(actions.redigest(evenementRedigest(membre, { username: 'bea', date: '2026-12-06' }))), 404)).toBe(true);
+		expect(isRedirect(await leve(actions.redigest(evenementRedigest(null, { date: '2026-12-06' }))))).toBe(true);
+		expect(env.fausseApi.redigests).toEqual([]);
+	});
+
+	it('affiche le bouton ReDigest par ligne et « ReDigest Tous » en haut du tableau', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		await env.api.creerProfil('sanscompte', { profil: 'Veille', stack: [], email: [], prenom: '', securite: 'exploitant' });
+
+		const html = rendre(await load(evenement(admin)));
+
+		expect(html).toContain('ReDigest Tous');
+		expect(html).toContain('>ReDigest</button>');
+		// La popup n'est là qu'au clic : pas de formulaire ?/redigest avant.
+		expect(html).not.toContain('?/redigest');
 	});
 
 	it("refuse un compte inconnu, et n'est pas ouvert à un membre", async () => {

@@ -25,6 +25,7 @@ from rssresume.api.sorties import Audio, Sorties
 from rssresume.config import ENV_API_TOKEN, ENV_TIMEZONE, load_timezone
 from rssresume.desabonnement import OBJET_DESABONNEMENT, Desabonnement, Signataire
 from rssresume.profil import ENV_PROFILES_DB, Annuaire
+from rssresume.redigest import Redigesteur
 from rssresume.retours import OBJET_RETOUR, LienRetour
 from rssresume.scheduler import DailySchedule, parse_schedule
 from rssresume.tools import console
@@ -112,12 +113,17 @@ class ApplicationApi:
         annuaire: AnnuaireSqlite,
         sorties: Sorties,
         passage: DailySchedule | None = None,
+        redigesteur: Redigesteur | None = None,
     ):
         jeton = valider_jeton(jeton)
         self._jeton = jeton.encode("utf-8")
         # Sans planning donné, celui qu'aurait le travailleur sans aucune variable : l'API
         # n'annonce jamais une heure que le passage ne tiendrait pas.
         passage = passage or DailySchedule(parse_schedule(None), load_timezone(None))
+        # Le re-digest de l'administration : un seul objet partagé par les routes, son verrou
+        # empêche deux re-digests de tourner en même temps. Le lanceur par défaut ne lit
+        # l'environnement que dans le fil lancé, pas à la construction.
+        redigesteur = redigesteur or Redigesteur()
         catalogue = annuaire.catalogue()
         gabarits = Gabarits.depuis_fichier(CHEMIN_BUILTIN, None if catalogue.ouvert else catalogue)
         # Le même secret que celui du travailleur, qui signe les liens de la lettre : c'est
@@ -125,7 +131,7 @@ class ApplicationApi:
         desabonnement = Desabonnement(Signataire(jeton, OBJET_DESABONNEMENT))
         lien_retour = LienRetour(Signataire(jeton, OBJET_RETOUR))
         self.routes: list[Route] = [
-            route(annuaire, sorties, passage, gabarits, desabonnement, lien_retour)
+            route(annuaire, sorties, passage, gabarits, desabonnement, lien_retour, redigesteur)
             for route in ROUTES
         ]
 

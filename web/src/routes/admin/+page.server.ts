@@ -18,6 +18,16 @@ const LIBELLE_PERSONNALISE = 'Personnalisé';
 const LIBELLE_SANS_GABARIT = 'N/A';
 const LIBELLE_TOUTES_CATEGORIES = 'Toutes les catégories';
 
+const MOTIF_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Une date AAAA-MM-JJ qui existe vraiment : 2026-13-40 est refusée, pas « normalisée ». */
+function dateValide(date: string): boolean {
+	if (!MOTIF_DATE.test(date)) return false;
+	const [annee, mois, jour] = date.split('-').map(Number);
+	const d = new Date(Date.UTC(annee, mois - 1, jour));
+	return d.getUTCFullYear() === annee && d.getUTCMonth() === mois - 1 && d.getUTCDate() === jour;
+}
+
 interface LigneAdmin {
 	username: string;
 	prenom: string | null;
@@ -361,5 +371,37 @@ export const actions: Actions = {
 		}
 		if (compte) ctx.comptes.supprimer(compte.id);
 		return { supprime: username };
+	},
+
+	/** Refaire le digest d'une journée passée : l'API relit les articles lus et non lus,
+	 * ne rescore que ce qui n'a pas de note en cache, refait le digest, et envoie la
+	 * lettre si « envoyer » est cochée. Le travail tourne en arrière-plan côté API (202),
+	 * cette action ne fait que le demander. Sans `username` : tous les profils. */
+	redigest: async ({ request, locals, url }) => {
+		exigerAdmin(locals.utilisateur, url);
+		const ctx = contexte();
+
+		const donnees = await request.formData();
+		const date = String(donnees.get('date') ?? '').trim();
+		const envoyer = donnees.get('envoyer') === 'on';
+		const username = String(donnees.get('username') ?? '').trim();
+
+		if (!dateValide(date)) {
+			return fail(422, { message: '« date » est une date AAAA-MM-JJ à choisir dans le calendrier.' });
+		}
+
+		try {
+			if (username) {
+				await ctx.api.redigester(username, date, envoyer);
+			} else {
+				await ctx.api.redigesterTous(date, envoyer);
+			}
+		} catch (cause) {
+			if (!(cause instanceof ErreurApi)) throw cause;
+			return fail(cause.statut === 0 ? 502 : cause.statut, {
+				message: `Re-digest du ${date} non lancé : ${cause.message}`
+			});
+		}
+		return { redigest: { date, envoyer, username: username || null } };
 	}
 };
