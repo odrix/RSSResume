@@ -43,6 +43,14 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Le contexte secrets n'est pas utilisable dans un `if:` d'étape :
+      # le test est fait dans le shell pour ne jamais bloquer le build.
       - name: Trigger Dokploy deploy webhook
-        if: ${{ secrets.DOKPLOY_WEBHOOK_URL != '' }}
-        run: curl -fsS -X POST "${{ secrets.DOKPLOY_WEBHOOK_URL }}"
+        env:
+          DOKPLOY_WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
+        run: |
+          if [ -z "$DOKPLOY_WEBHOOK_URL" ]; then
+            echo "Secret DOKPLOY_WEBHOOK_URL non configuré : redéploiement Dokploy ignoré."
+            exit 0
+          fi
+          curl -fsS -X POST "$DOKPLOY_WEBHOOK_URL"
