@@ -94,9 +94,9 @@ class Note:
     en quoi l'article compte pour ce profil, est passé au résumeur : c'est
     exactement le contexte qui lui manquait, et il est déjà payé.
 
-    `angle` n'est pas persisté dans FreshRSS : une phrase entière n'est pas un tag.
-    Un score relu du cache revient donc avec un angle vide, ce dont le prompt tient
-    compte. Le score et la thématique, eux, sont mis en tag et survivent.
+    `angle` est persisté avec la note dans le cache de scoring (table `scores` de la
+    base des profils), comme le score et la thématique : une note relue du cache
+    revient entière. Seul le tag FreshRSS `digested` ne porte rien de tout cela.
     """
 
     score: int

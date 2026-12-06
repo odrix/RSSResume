@@ -67,6 +67,12 @@ qui sont routées vers le traitement déterministe des avis CERT-FR : elles pass
 l'étape 6 sans toucher aux étapes 3, 4 ni 5, ni scoring, ni résumé, ni synthèse vocale. Voir
 [Le traitement déterministe des avis CERT-FR](#le-traitement-déterministe-des-avis-cert-fr).
 
+Parmi les catégories retenues, les déterministes passent **en premier** (l'ordre des autres est
+conservé) : leurs avis sont lus en premier, donc premiers dans la fusion en sujets, et un sujet
+qui les touche leur est rattaché — un avis CERT-FR couvert par des articles d'autres catégories
+reçoit alors le même bonus de score que n'importe quel autre sujet, appliqué à son rang de
+criticité, toujours sans aucun appel de modèle.
+
 Le choix est fait dans `DigestService._build_digest`, **à l'intérieur** du `runlog.category_scope` :
 le journal, le slug et l'écriture du fichier restent les mêmes des deux côtés, seul le contenu de
 la catégorie change. C'est ce qui garantit que `--send-only` relit les deux sans le savoir.
@@ -426,6 +432,12 @@ Un seul email pour toutes les catégories, les fichiers audio en pièces jointes
 ou l'unique `journee.mp3` en mode `global` ([ce que l'email en fait](#ce-que-lemail-en-fait)).
 Sans `SMTP_HOST`, ou sans destinataire à la clé `email` du document de profil, l'étape est sautée
 sans erreur.
+
+**Jamais avec un digest partiel.** Si au moins une catégorie a été interrompue (`"statut":
+"interrompu"` dans son journal), l'email ne part pas : la lettre ne montrerait que les catégories
+saines, et le lecteur croirait sa veille complète. Les catégories en échec sont nommées dans les
+logs, et l'exploitant est averti par email à `RSSRESUME_ADMIN_EMAIL` — le même canal que l'alerte
+de fin de tournée, pas un second. `--send-only` refuse lui aussi de renvoyer une journée partielle.
 
 La composition vit dans `newsletter.py`, `Lettre.compose(jour, digests, éphéméride)`, et non
 dans `digest.py`. Elle sert deux chemins : la journée qu'on vient de produire, et celle qu'on
@@ -893,6 +905,10 @@ sélection, et même après une erreur en cours de route (`"statut": "interrompu
 le cas où il sert le plus. Une catégorie **sans aucun article**, elle, n'en a pas : elle n'a rien
 lu, rien noté, rien dépensé, et le journal ne dirait que des zéros là où son marqueur
 `.no-article` dit déjà tout.
+
+Le `journee.json` de la journée porte en plus un bloc `fusions` : un objet par article retiré de
+sa catégorie parce que son sujet est raconté dans une autre (`categorie`, `fusionne_dans_categorie`,
+`sujet`, `sujet_url`), la seule trace de la fusion inter-catégories une fois les journaux écrits.
 
 Une catégorie routée hors du pipeline LLM écrit le même fichier avec un `parametres` et un `statut`
 qui lui sont propres : voir [Ce que le journal en garde](#ce-que-le-journal-en-garde).

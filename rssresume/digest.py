@@ -37,6 +37,7 @@ from rssresume.montage import MontageService
 from rssresume.newsletter import Abonnement, Lettre
 from rssresume.profil import Securite
 from rssresume.protocols import (
+    AlerteEchecsProtocol,
     AudioGeneratorProtocol,
     CertfrServiceProtocol,
     EmailSenderProtocol,
@@ -73,6 +74,7 @@ class DigestService:
         certfr_service: CertfrServiceProtocol | None = None,
         montage_service: MontageServiceProtocol | None = None,
         cache_scoring: ScoringCacheProtocol | None = None,
+        alerte: AlerteEchecsProtocol | None = None,
     ):
         self._config = config
         self._freshrss_client = freshrss_client
@@ -91,6 +93,10 @@ class DigestService:
         #: Comme l'éphéméride, il rend toujours quelque chose, ce qui évite un cas
         #: « pas de montage » à traiter en mode `global`.
         self._montage_service = montage_service or MontageService()
+        #: L'alerte à l'exploitant, construite par `cli.build_service` quand l'installation
+        #: a une adresse d'exploitant (`RSSRESUME_ADMIN_EMAIL`) : un digest partiel (une
+        #: catégorie interrompue) n'est pas envoyé, et l'exploitant en est prévenu.
+        self._alerte = alerte
         #: `None` quand aucune clé d'API ne le permet : tous les articles entrent alors
         #: dans le digest, sans note et sans seuil.
         self._scorer = scorer
@@ -147,12 +153,37 @@ class DigestService:
                 premiere = categorie_de.get(sujet.articles[0].item_id, sujet.categorie)
                 sujets_par_categorie.setdefault(premiere, []).append(sujet)
 
+            # Les fusions inter-catégories sont tracées dans le journal de la journée :
+            # chaque article retiré d'une catégorie parce que son sujet est raconté ailleurs
+            # y figure, avec la catégorie de rattachement et l'URL canonique du sujet.
+            fusions = []
+            for sujet in sujets:
+                premiere = categorie_de.get(sujet.articles[0].item_id, sujet.categorie)
+                for article in sujet.articles:
+                    if categorie_de.get(article.item_id) == premiere:
+                        continue
+                    fusions.append(
+                        {
+                            "item_id": article.item_id,
+                            "titre": article.title,
+                            "url": article.url,
+                            "categorie": categorie_de.get(article.item_id, article.category),
+                            "fusionne_dans_categorie": premiere,
+                            "sujet": sujet.titre,
+                            "sujet_url": sujet.url,
+                        }
+                    )
+            journal.set_fusions(fusions)
+
             # Les notes sont écrites dans le cache catégorie par catégorie : un échec en
             # cours de route ne fait pas perdre les scores déjà calculés, qui seraient
             # repayés au passage suivant. Une catégorie qui lève produit un digest
             # « interrompu » (son journal est écrit par `category_scope`) et la boucle
             # continue : ses articles ne sont pas marqués lus, ils seront repris.
+            # La catégorie est aussi relevée dans `interrompues` : un digest partiel ne
+            # part pas par email, l'exploitant en est averti à la place.
             digests = []
+            interrompues: list[str] = []
             for category in categories:
                 try:
                     digests.append(
@@ -168,6 +199,7 @@ class DigestService:
                     )
                 except Exception as exc:  # noqa: BLE001, une catégorie perdue, pas la journée
                     console.error(f"[{category}] catégorie interrompue : {exc!r}")
+                    interrompues.append(category)
                     digests.append(
                         CategoryDigest(
                             category=category,
@@ -189,6 +221,16 @@ class DigestService:
             console.log("Email : ignoré (--no-email)")
         elif not self._email_sender.is_configured():
             console.log("Email : ignoré (configuration SMTP incomplète)")
+        elif interrompues:
+            # Un digest partiel ne part pas : la lettre montrerait les catégories saines
+            # sans dire que les autres ont échoué, et le lecteur croirait sa veille complète.
+            # Le log nomme les catégories en échec, et l'exploitant est averti à la place.
+            noms = ", ".join(interrompues)
+            console.error(
+                f"Email : non envoyé, digest partiel — "
+                f"{len(interrompues)} catégorie(s) interrompue(s) : {noms}"
+            )
+            self._alerter_digest_partiel(day, interrompues)
         else:
             self._send_email(day, digests, ephemeride, montage)
 
@@ -296,7 +338,13 @@ class DigestService:
                 for categorie in categories
                 if not self._config.est_deterministe(categorie)
             ]
-        return categories
+        # Une catégorie déterministe (avis CERT-FR) passe en premier, l'ordre des autres
+        # est conservé (`sorted` est stable) : ses avis sont alors lus en premier, donc
+        # premiers dans la fusion en sujets, et un sujet qui la touche lui est rattaché —
+        # c'est elle qui le racontera, avec le bonus de sources qui va avec, sans modèle.
+        return sorted(
+            categories, key=lambda categorie: not self._config.est_deterministe(categorie)
+        )
 
     def _lire_categories(
         self, categories: list[str], day: dt.date
@@ -305,8 +353,9 @@ class DigestService:
 
         Renvoie les articles par catégorie, et l'erreur de lecture par catégorie :
         une catégorie illisible ne bloque pas la journée, elle produira un digest
-        « interrompu ». Lire d'abord, tout fusionner ensuite, est ce qui permet à
-        `dedoublonnage.fusionner` de voir les doublons inter-catégories.
+        « interrompu » — et comme toute catégorie interrompue, elle empêchera l'envoi
+        de l'email de la journée. Lire d'abord, tout fusionner ensuite, est ce qui
+        permet à `dedoublonnage.fusionner` de voir les doublons inter-catégories.
         """
         articles_par_categorie: dict[str, list[Article]] = {}
         erreurs_lecture: dict[str, Exception] = {}
@@ -352,7 +401,9 @@ class DigestService:
             if erreur_lecture is not None:
                 raise erreur_lecture
             if deterministe:
-                digest = self._build_certfr(category, articles or [], day, day_dir, slug)
+                digest = self._build_certfr(
+                    category, articles or [], day, day_dir, slug, sujets or []
+                )
             else:
                 digest = self._build_category(
                     category, articles or [], day, day_dir, slug, write_tags, journal, regle,
@@ -414,7 +465,13 @@ class DigestService:
         }
 
     def _build_certfr(
-        self, category: str, articles: list[Article], day: dt.date, day_dir: pathlib.Path, slug: str
+        self,
+        category: str,
+        articles: list[Article],
+        day: dt.date,
+        day_dir: pathlib.Path,
+        slug: str,
+        sujets: list[Sujet],
     ) -> CategoryDigest:
         """La catégorie routée hors du pipeline LLM : ni scoring, ni résumé, ni voix.
 
@@ -433,7 +490,10 @@ class DigestService:
         dont il faudrait retenir la version.
 
         Les articles viennent de `run` : la lecture est faite une fois pour toute la
-        journée, et la fusion en sujets a déjà eu lieu.
+        journée, et la fusion en sujets a déjà eu lieu. Les sujets rattachés à cette
+        catégorie portent le bonus de sources : un avis CERT-FR couvert par des articles
+        d'autres catégories voit son rang augmenter d'autant, en mémoire, sans qu'aucun
+        modèle ne soit appelé.
         """
         console.category(category, f"{len(articles)} avis (traitement déterministe)")
 
@@ -448,7 +508,7 @@ class DigestService:
                 deterministe=True,
             )
 
-        revue = self._certfr_service.lire(articles)
+        revue = self._certfr_service.lire(articles, self._bonus_par_article(sujets))
         console.detail(revue.phrase)
         return CategoryDigest(
             category=category,
@@ -742,6 +802,24 @@ class DigestService:
                     )
         return avec_bonus
 
+    def _bonus_par_article(self, sujets: list[Sujet]) -> dict[str, int]:
+        """Les points de bonus de chaque article d'un sujet multi-sources, {item_id: points}.
+
+        Le pendant de `_appliquer_bonus` pour une catégorie déterministe, qui n'a pas de
+        note à bonifier : c'est le rang de criticité de l'avis qui monte. Même règle :
+        chaque source supplémentaire ajoute `bonus_sources` points. Appliqué en mémoire
+        seulement, jamais écrit dans un journal, et aucun modèle n'est appelé.
+        """
+        bonus = self._config.bonus_sources
+        if not bonus:
+            return {}
+        return {
+            article.item_id: max(0, sujet.nb_sources - 1) * bonus
+            for sujet in sujets
+            if sujet.nb_sources > 1
+            for article in sujet.articles
+        }
+
     @staticmethod
     def _to_payload(article: Article) -> dict:
         """Article converti pour le scoring : titre et extrait court, jamais le texte intégral."""
@@ -806,6 +884,24 @@ class DigestService:
         item_ids = [article.item_id for article in selected if article.item_id]
         if item_ids:
             self._freshrss_client.mark_digested(item_ids)
+
+    def _alerter_digest_partiel(self, day: dt.date, categories: list[str]) -> None:
+        """Avertit l'exploitant qu'un digest partiel n'a pas été envoyé.
+
+        Même canal que l'alerte de fin de tournée : un seul email à l'adresse de
+        l'exploitant, construit par `cli.build_service`. Absent (`None`, pas d'adresse
+        réglée), le log suffit. Un échec de l'alerte elle-même ne change rien à la
+        journée : elle est enveloppée et journalisée, comme dans la tournée.
+        """
+        if self._alerte is None:
+            return
+        try:
+            self._alerte.notifier_digest_partiel(day, categories)
+        except Exception as exc:  # noqa: BLE001, l'alerte ne coûte pas la journée
+            console.error(
+                f"Alerte à l'exploitant impossible ({exc!r}) ; "
+                "le digest partiel n'est pas envoyé"
+            )
 
     def _send_email(
         self,

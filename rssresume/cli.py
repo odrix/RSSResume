@@ -92,6 +92,12 @@ def build_service(
         # `RSSRESUME_CERTFR_CATEGORIES` route n'appellent personne. La liste de
         # composants vient du document de profil, lue au lancement avec lui.
         certfr_service=certfr.CertfrService(config.stack),
+        # L'alerte à l'exploitant, pour un digest partiel (catégorie interrompue) :
+        # même adresse et même transport que l'alerte de fin de tournée, construite
+        # ici parce que c'est le seul endroit où les collaborateurs sont injectés.
+        # `None` sans `RSSRESUME_ADMIN_EMAIL` : le log suffit alors. Elle n'est
+        # déclenchée que quand le passage envoie du courrier (`send_email`).
+        alerte=AlerteEchecs.depuis_config(config) if config.admin_email else None,
     )
 
 
@@ -192,8 +198,33 @@ def send_only(config: AppConfig, day: dt.date) -> int:
 
     Ni FreshRSS ni les fournisseurs ne sont sollicités, et rien n'est marqué comme lu :
     le renvoi ne touche à aucun état, il ne fait que réexpédier.
+
+    Un digest partiel ne se renvoie pas : si une catégorie du jour porte le statut
+    « interrompu » dans ses journaux, aucun email ne part, le log nomme les catégories
+    concernées, et l'exploitant est averti si l'installation a une adresse pour cela.
     """
     day_dir = config.output_dir / day.isoformat()
+    # Un digest partiel ne se renvoie pas non plus : une catégorie « interrompue » dans
+    # les journaux dit que la journée est incomplète, et la renvoyer enverrait une
+    # veille partielle sans le dire. Le log nomme les catégories, l'exploitant est
+    # averti si l'installation a une adresse pour cela.
+    bilan = runlog.lire_bilan(day_dir, day)
+    interrompues = [
+        str(journal.get("categorie") or "")
+        for journal in bilan.categories
+        if (journal.get("resultat") or {}).get("statut") == "interrompu"
+    ]
+    if interrompues:
+        console.error(
+            f"Renvoi : non effectué, le digest du {day.isoformat()} est partiel — "
+            f"catégorie(s) interrompue(s) : {', '.join(interrompues)}"
+        )
+        if config.admin_email:
+            try:
+                AlerteEchecs.depuis_config(config).notifier_digest_partiel(day, interrompues)
+            except Exception as exc:  # noqa: BLE001, l'alerte ne bloque pas le diagnostic
+                console.error(f"Alerte à l'exploitant impossible ({exc!r})")
+        return 1
     digests = runlog.read_day(day_dir)
     if not digests:
         console.error(f"Renvoi : aucun journal dans {day_dir}, rien à renvoyer.")

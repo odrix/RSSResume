@@ -849,5 +849,276 @@ class CategorieInterrompueTests(unittest.TestCase):
             self.assertEqual(["item-tech"], [a.item_id for a in client.marked_as_read])
 
 
+class DigestPartielPasEnvoyeTests(unittest.TestCase):
+    """Un digest partiel ne part jamais par email : log des catégories + alerte admin.
+
+    Une catégorie interrompue rend la journée incomplète ; envoyer quand même les
+    catégories saines ferait croire à une veille complète. Le marqueur « interrompu »
+    reste dans le journal de la catégorie, mais l'email, lui, ne part pas.
+    """
+
+    class ClientQuiCasse(FakeFreshRSSClient):
+        def fetch_daily_articles(self, category, day):
+            if category == "News":
+                raise RuntimeError("FreshRSS injoignable")
+            return super().fetch_daily_articles(category, day)
+
+    def _run(self, tmpdir, alerte=None, client=None, send_email=True):
+        if client is None:
+            client = self.ClientQuiCasse(
+                {"Tech": [make_article(item_id="item-tech")], "News": []}
+            )
+        email = FakeEmailSender()
+        service = DigestService(
+            config=make_config(tmpdir),
+            freshrss_client=client,
+            summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+            audio_generator=FakeAudioGenerator(),
+            email_sender=email,
+            scorer=FakeScorer(
+                [
+                    {"id": "item-tech", "score": 9, "thematique": "cyber", "angle": "a"},
+                    {"id": "item-news", "score": 9, "thematique": "cyber", "angle": "a"},
+                ]
+            ),
+            cache_scoring=FakeCacheScoring(),
+            alerte=alerte,
+        )
+        with mock.patch("rssresume.digest.console.error") as erreur:
+            digests = service.run(DAY, send_email=send_email)
+        return digests, email, erreur, client
+
+    def test_un_digest_partiel_n_appelle_pas_l_envoi_d_email(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            alerte = mock.Mock()
+
+            digests, email, erreur, client = self._run(tmpdir, alerte=alerte)
+
+            # Aucun envoi : le digest est partiel.
+            self.assertEqual([], email.messages)
+            # Le log dit quelles catégories ont échoué.
+            lignes = " ".join(str(call.args[0]) for call in erreur.call_args_list)
+            self.assertIn("non envoyé", lignes)
+            self.assertIn("News", lignes)
+            # L'avertissement à l'exploitant est émis, avec les mêmes catégories.
+            alerte.notifier_digest_partiel.assert_called_once_with(DAY, ["News"])
+            # Le marqueur « interrompu » reste dans le journal de la catégorie.
+            journal = json.loads(
+                (pathlib.Path(tmpdir) / DAY.isoformat() / "news.log.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual("interrompu", journal["resultat"]["statut"])
+
+    def test_sans_alerte_configuree_le_log_suffit(self):
+        """Sans adresse d'exploitant, pas de collaborateur : la journée ne plante pas."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            digests, email, erreur, client = self._run(tmpdir, alerte=None)
+
+            self.assertEqual([], email.messages)
+            lignes = " ".join(str(call.args[0]) for call in erreur.call_args_list)
+            self.assertIn("News", lignes)
+
+    def test_une_journee_complete_envoie_l_email(self):
+        """Le garde-fou symétrique : sans catégorie interrompue, l'email part."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = FakeFreshRSSClient(
+                {
+                    "Tech": [make_article(item_id="item-tech")],
+                    "News": [make_article(category="News", item_id="item-news")],
+                }
+            )
+            alerte = mock.Mock()
+
+            digests, email, erreur, client = self._run(tmpdir, alerte=alerte, client=client)
+
+            self.assertEqual(1, len(email.messages))
+            alerte.notifier_digest_partiel.assert_not_called()
+
+
+class CertfrEnPremierTests(unittest.TestCase):
+    """La catégorie déterministe CERT-FR est traitée en premier, et son bonus s'applique.
+
+    En premier : ses avis sont lus en premier, donc premiers dans la fusion en sujets,
+    et un sujet qui la touche lui est rattaché. Le bonus de sources d'un sujet
+    multi-catégories monte alors le rang de l'avis CERT-FR, sans aucun appel de modèle.
+    """
+
+    CATEGORIE = "1 - Alertes et avis CERT-FR ANSSI"
+    URL_COMMUNE = "https://example.com/faille"
+
+    def _avis(self, titre, contenu="", item_id="avis-1", url=None):
+        return dataclasses.replace(
+            make_article(category=self.CATEGORIE, title=titre, item_id=item_id),
+            content_text=contenu,
+            url=url or f"https://www.cert.ssi.gouv.fr/avis/{item_id}/",
+            feed_title="CERT-FR - Avis de securite",
+        )
+
+    def _service(self, tmpdir, articles_by_category, bonus_sources=None):
+        base = make_config(tmpdir)
+        config = AppConfig(
+            **{
+                **base.__dict__,
+                "categories": ["Tech", "News", self.CATEGORIE],
+                "certfr_categories": [self.CATEGORIE],
+                **({"bonus_sources": bonus_sources} if bonus_sources is not None else {}),
+            }
+        )
+        return DigestService(
+            config=config,
+            freshrss_client=FakeFreshRSSClient(articles_by_category),
+            summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+            audio_generator=FakeAudioGenerator(),
+            email_sender=FakeEmailSender(),
+            certfr_service=certfr.CertfrService(
+                certfr.Stack([certfr.Composant("Keycloak", ["RH-SSO"])])
+            ),
+        )
+
+    def test_la_categorie_deterministe_est_traitee_en_premier(self):
+        """Elle ouvre la boucle des catégories, et ancre le sujet partagé avec Tech."""
+        avis = self._avis(
+            "Multiples vulnérabilités dans Keycloak (25 août 2026)",
+            url=self.URL_COMMUNE,
+        )
+        tech = dataclasses.replace(make_article(item_id="item-tech"), url=self.URL_COMMUNE)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service = self._service(
+                tmpdir, {"Tech": [tech], "News": [], self.CATEGORIE: [avis]}
+            )
+
+            digests = service.run(DAY, send_email=False)
+
+            self.assertEqual(
+                [self.CATEGORIE, "Tech", "News"], [d.category for d in digests]
+            )
+            # Le sujet partagé est rattaché à la catégorie déterministe : Tech ne le
+            # reprend pas, son article est fusionné dans le sujet de CERT-FR.
+            self.assertEqual(all_merged_message("Tech", 1), digests[1].summary_text)
+            self.assertEqual([], digests[1].selected)
+            self.assertEqual([avis.item_id], [a.item_id for a in digests[0].selected])
+
+    def test_un_sujet_certfr_couvert_ailleurs_recoit_le_bonus(self):
+        """Rang 5 (injection SQL) + 2 sources supplémentaires = 7, devant le rang 6 seul."""
+        avis_faible = self._avis(
+            "Multiples vulnérabilités dans Keycloak (25 août 2026)",
+            "Elles permettent une injection SQL.",
+            item_id="avis-faible",
+            url=self.URL_COMMUNE,
+        )
+        avis_fort = self._avis(
+            "Multiples vulnérabilités dans RH-SSO (26 août 2026)",
+            "Elles permettent un contournement de la politique de sécurité.",
+            item_id="avis-fort",
+        )
+        tech = dataclasses.replace(
+            make_article(item_id="item-tech", title="La faille Keycloak aussi ailleurs"),
+            url=self.URL_COMMUNE,
+        )
+        news = dataclasses.replace(
+            make_article(category="News", item_id="item-news", title="La faille Keycloak encore ailleurs"),
+            url=self.URL_COMMUNE,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service = self._service(
+                tmpdir,
+                {"Tech": [tech], "News": [news], self.CATEGORIE: [avis_faible, avis_fort]},
+            )
+
+            digests = service.run(DAY, send_email=False)
+
+            certfr_digest = digests[0]
+            self.assertEqual(
+                ["avis-faible", "avis-fort"], [a.item_id for a in certfr_digest.selected]
+            )
+
+    def test_sans_bonus_l_ordre_reste_celui_de_la_criticite(self):
+        """Le témoin : sans bonus, c'est le rang 6 qui passe devant le rang 5."""
+        avis_faible = self._avis(
+            "Multiples vulnérabilités dans Keycloak (25 août 2026)",
+            "Elles permettent une injection SQL.",
+            item_id="avis-faible",
+            url=self.URL_COMMUNE,
+        )
+        avis_fort = self._avis(
+            "Multiples vulnérabilités dans RH-SSO (26 août 2026)",
+            "Elles permettent un contournement de la politique de sécurité.",
+            item_id="avis-fort",
+        )
+        tech = dataclasses.replace(
+            make_article(item_id="item-tech", title="La faille Keycloak aussi ailleurs"),
+            url=self.URL_COMMUNE,
+        )
+        news = dataclasses.replace(
+            make_article(category="News", item_id="item-news", title="La faille Keycloak encore ailleurs"),
+            url=self.URL_COMMUNE,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service = self._service(
+                tmpdir,
+                {"Tech": [tech], "News": [news], self.CATEGORIE: [avis_faible, avis_fort]},
+                bonus_sources=0,
+            )
+
+            digests = service.run(DAY, send_email=False)
+
+            self.assertEqual(
+                ["avis-fort", "avis-faible"], [a.item_id for a in digests[0].selected]
+            )
+
+
+class FusionsDansLaJourneeTests(unittest.TestCase):
+    """Les fusions inter-catégories sont tracées dans le `journee.json` de la journée.
+
+    Un article retiré d'une catégorie parce que son sujet est raconté dans une autre
+    y figure, avec la catégorie de rattachement et l'URL canonique du sujet.
+    """
+
+    URL_COMMUNE = "https://example.com/fait"
+
+    def test_le_json_de_la_journee_indique_la_categorie_de_rattachement(self):
+        tech = dataclasses.replace(
+            make_article(item_id="item-tech", title="Le fait du jour"),
+            url=self.URL_COMMUNE,
+        )
+        news = dataclasses.replace(
+            make_article(category="News", item_id="item-news", title="Le fait du jour, ailleurs"),
+            url=self.URL_COMMUNE,
+        )
+        notes = [
+            {"id": "item-tech", "score": 9, "thematique": "cyber", "angle": "a", "notee": True},
+            {"id": "item-news", "score": 9, "thematique": "cyber", "angle": "a", "notee": True},
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service = DigestService(
+                config=make_config(tmpdir),
+                freshrss_client=FakeFreshRSSClient({"Tech": [tech], "News": [news]}),
+                summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+                audio_generator=FakeAudioGenerator(),
+                email_sender=FakeEmailSender(),
+                scorer=FakeScorer(notes),
+                cache_scoring=FakeCacheScoring(),
+            )
+
+            service.run(DAY, send_email=False)
+
+            jour = pathlib.Path(tmpdir) / DAY.isoformat()
+            journee = json.loads((jour / "journee.json").read_text(encoding="utf-8"))
+
+            fusions = journee["fusions"]
+            self.assertEqual(1, len(fusions))
+            fusion = fusions[0]
+            self.assertEqual("item-news", fusion["item_id"])
+            self.assertEqual("News", fusion["categorie"])
+            self.assertEqual("Tech", fusion["fusionne_dans_categorie"])
+            self.assertEqual("Le fait du jour", fusion["sujet"])
+            self.assertEqual(self.URL_COMMUNE, fusion["sujet_url"])
+
+
 if __name__ == "__main__":
     unittest.main()

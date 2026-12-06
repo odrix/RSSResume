@@ -318,5 +318,59 @@ class StackDeclareeTests(unittest.TestCase):
         self.assertNotEqual(une.empreinte, autre.empreinte)
 
 
+class BonusSourcesTests(unittest.TestCase):
+    """Le bonus de sources sur un avis CERT-FR : ses points montent, sans aucun modèle.
+
+    Un avis couvert par des articles d'autres catégories est un fait plus important :
+    son rang de criticité gagne des points, ce qui ne change que l'ordre de la phrase,
+    jamais le libellé de l'impact reconnu.
+    """
+
+    def _avis(self):
+        faible = avis(
+            "Multiples vulnérabilités dans Keycloak (25 août 2026)",
+            "Elles permettent une injection SQL.",  # rang 5
+            item_id="avis-faible",
+        )
+        fort = avis(
+            "Multiples vulnérabilités dans RH-SSO (26 août 2026)",
+            "Elles permettent un contournement de la politique de sécurité.",  # rang 6
+            item_id="avis-fort",
+        )
+        return faible, fort
+
+    def test_un_avis_couvert_par_plusieurs_sources_monte_dans_l_ordre(self):
+        """Rang 5 + 2 points de bonus = 7, devant le rang 6 resté seul : le bonus tranche."""
+        faible, fort = self._avis()
+
+        revue = service({"Keycloak": ["RH-SSO"]}).lire(
+            [faible, fort], bonus_par_article={"avis-faible": 2}
+        )
+
+        self.assertEqual(["avis-faible", "avis-fort"], [a.item_id for a in revue.touches])
+
+    def test_sans_bonus_l_ordre_reste_celui_de_la_criticite(self):
+        faible, fort = self._avis()
+
+        revue = service({"Keycloak": ["RH-SSO"]}).lire([faible, fort])
+
+        self.assertEqual(["avis-fort", "avis-faible"], [a.item_id for a in revue.touches])
+
+    def test_le_bonus_ne_change_ni_les_avis_ni_les_comptes(self):
+        """Seul l'ordre bouge : la phrase enfile les mêmes fragments, et les comptes sont identiques."""
+        faible, fort = self._avis()
+        svc = service({"Keycloak": ["RH-SSO"]})
+
+        avec = svc.lire([faible, fort], bonus_par_article={"avis-faible": 2})
+        sans = svc.lire([faible, fort])
+
+        def fragments(revue):
+            return sorted(revue.phrase.split(" : ", 1)[1].rstrip(".").split(" ; "))
+
+        self.assertEqual(fragments(sans), fragments(avec))
+        self.assertEqual(sans.lus, avec.lus)
+        self.assertEqual(sans.composants, avec.composants)
+
+
 if __name__ == "__main__":
     unittest.main()

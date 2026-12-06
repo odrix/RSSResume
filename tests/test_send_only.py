@@ -198,6 +198,37 @@ class SendOnlyTests(unittest.TestCase):
             self.assertEqual(1, code)
             self.assertEqual([], sender.envois)
 
+    def test_a_partial_day_is_not_resent(self):
+        """Une catégorie « interrompue » dans les journaux : le renvoi est refusé.
+
+        Renvoyer un digest partiel enverrait une veille incomplète sans le dire ;
+        le log nomme la catégorie, et aucun email ne part.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            day_dir = ecrire_journee(tmpdir)
+            journal = {
+                "categorie": "2 - News",
+                "date": JOUR.isoformat(),
+                "resume": "",
+                "resultat": {"statut": "interrompu"},
+                "articles": [],
+            }
+            (day_dir / "2-news.log.json").write_text(
+                json.dumps(journal, ensure_ascii=False), encoding="utf-8"
+            )
+            config = AppConfig(**{**make_config(tmpdir).__dict__, "output_dir": pathlib.Path(tmpdir)})
+            sender = FakeSender()
+
+            with mock.patch.object(cli.mail, "sender", return_value=sender), \
+                    mock.patch("rssresume.cli.console.error") as erreur:
+                code = cli.send_only(config, JOUR)
+
+            self.assertEqual(1, code)
+            self.assertEqual([], sender.envois)
+            lignes = " ".join(str(call.args[0]) for call in erreur.call_args_list)
+            self.assertIn("partiel", lignes)
+            self.assertIn("2 - News", lignes)
+
 
 def ecrire_journee_certfr(racine):
     """Le journal d'une catégorie déterministe, tel que `runlog` l'écrit : sans audio,

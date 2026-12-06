@@ -187,15 +187,28 @@ class CertfrService:
         """La liste contre laquelle la journée est appariée, que le journal fixe."""
         return self._stack
 
-    def lire(self, articles: list[Article]) -> Revue:
+    def lire(
+        self, articles: list[Article], bonus_par_article: dict[str, int] | None = None
+    ) -> Revue:
         """Trie une journée d'avis : ceux qui touchent la stack, les plus graves devant.
 
         Le tri est stable : à impact égal, l'ordre reste celui du flux, c'est-à-dire
         celui de publication. Deux exécutions de la même journée rendent donc la même
         phrase, mot pour mot, c'est ce qui rend `--send-only` et le journal comparables.
+
+        `bonus_par_article` ajoute des points au rang d'un avis dont le sujet est couvert
+        par des articles d'autres catégories : un fait repris par plusieurs sources est
+        plus important qu'un fait rapporté une fois, et ce signal vaut ici comme ailleurs.
+        Le bonus ne change que l'ordre, jamais le libellé de l'impact reconnu, et aucun
+        modèle n'est appelé pour cela.
         """
+        bonus_par_article = bonus_par_article or {}
         apparies = [avis for avis in (self._avis(article) for article in articles) if avis]
-        apparies.sort(key=lambda avis: avis.criticite.rang, reverse=True)
+        apparies.sort(
+            key=lambda avis: avis.criticite.rang
+            + bonus_par_article.get(avis.article.item_id, 0),
+            reverse=True,
+        )
         return Revue(apparies, lus=len(articles), composants=len(self._stack))
 
     def _avis(self, article: Article) -> Avis | None:

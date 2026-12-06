@@ -1,10 +1,12 @@
-"""L'alerte à l'exploitant quand la tournée a échoué pour au moins un profil.
+"""L'alerte à l'exploitant quand la tournée a échoué pour au moins un profil, ou quand
+le digest d'un profil est partiel (une catégorie interrompue) et n'est pas envoyé.
 
 Un profil en échec n'était dit que dans les logs du conteneur : l'inscrit s'en
 apercevrait le premier, en ne recevant rien. En fin de tournée, s'il y a eu des
 échecs, un seul email part au transport déjà configuré, qui nomme chaque profil,
 cause résumée, et la commande `--journal` à lancer pour chacun, savoir avant
-l'inscrit qu'il n'a rien reçu.
+l'inscrit qu'il n'a rien reçu. Un digest partiel, lui, ne part pas du tout : le même
+email prévient l'exploitant des catégories interrompues.
 
 Le destinataire est un réglage de l'installation (`config.admin_email`) :
 qui avertir n'est pas une donnée de la personne servie.
@@ -94,6 +96,38 @@ class AlerteEchecs:
             console.error(
                 "Alerte à l'exploitant : transport non configuré, rien n'est envoyé, "
                 f"{len(echecs)} profil(s) en échec : {', '.join(e.nom for e in echecs)}"
+            )
+            return
+        self._expediteur.send(sujet, corps, [])
+
+    def notifier_digest_partiel(self, day: dt.date, categories: list[str]) -> None:
+        """Un digest partiel n'est pas parti : l'exploitant est prévenu par le même transport.
+
+        Une catégorie interrompue rend la journée incomplète, et un email avec un digest
+        partiel partirait comme si de rien n'était : l'inscrit ne recevrait qu'une partie
+        de sa veille sans le savoir. Le digest n'est pas envoyé, et ce message dit quelles
+        catégories ont échoué. Même destinataire, même transport que l'alerte de tournée :
+        pas de second canal pour un avertissement de la même personne.
+
+        """
+        if not categories:
+            return
+        jour = day.isoformat()
+        sujet = (
+            f"Digest du {jour} non envoyé : "
+            f"{len(categories)} catégorie(s) interrompue(s)"
+        )
+        corps = (
+            f"Le digest du {jour} n'a pas été envoyé : {len(categories)} catégorie(s) "
+            "ont échoué en cours de route, et un digest partiel ne part pas.\n\n"
+            + "\n".join(f"- {categorie}" for categorie in categories)
+            + f"\n\nDiagnostiquer : python -m rssresume --journal --date {jour}"
+        )
+        if not self._expediteur.is_configured():
+            console.error(
+                "Alerte à l'exploitant : transport non configuré, rien n'est envoyé, "
+                f"digest du {jour} non envoyé, catégorie(s) interrompue(s) : "
+                f"{', '.join(categories)}"
             )
             return
         self._expediteur.send(sujet, corps, [])
