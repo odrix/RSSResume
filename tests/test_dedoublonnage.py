@@ -101,5 +101,25 @@ class OrdreTests(unittest.TestCase):
         self.assertEqual("Le fait du jour en détail", sujets[0].titre)
 
 
+class PureteTests(unittest.TestCase):
+    def test_la_fusion_ne_modifie_pas_l_entree_et_ne_partage_rien_entre_appels(self):
+        """La lecture est partagée entre les profils d'une tournée : deux fusions sur
+        les mêmes articles doivent rester indépendantes et sans effet sur l'entrée."""
+
+        a = article("item-1", url="https://a.test/fait")
+        b = article("item-2", category="News", url="https://a.test/fait")
+        entree = [a, b]
+
+        premier = fusionner(entree)
+        second = fusionner(entree)
+
+        # L'entrée n'a pas bougé, et les deux résultats sont des objets distincts.
+        self.assertEqual([a, b], entree)
+        self.assertIsNot(premier[0], second[0])
+        self.assertEqual(premier[0].articles, second[0].articles)
+        self.assertEqual(1, len(premier))
+        self.assertEqual(1, len(second))
+
+
 if __name__ == "__main__":
     unittest.main()

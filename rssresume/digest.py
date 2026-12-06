@@ -130,16 +130,17 @@ class DigestService:
             if not write_tags:
                 console.log("Cache de scoring et tag digested : ignorés (--no-tags)")
 
-            # Toutes les catégories sont lues d'abord, puis fusionnées en sujets sur
-            # la journée entière : c'est entre catégories que les doublons vivent, et
-            # un sujet n'est raconté qu'une fois, par la catégorie à laquelle il est
-            # rattaché. La lecture elle-même est isolée par catégorie : celle qui échoue
-            # n'empêche pas les autres d'aboutir.
+            # Toutes les catégories servies sont lues d'abord, puis fusionnées en
+            # sujets : c'est entre catégories que les doublons vivent, et un sujet
+            # n'est raconté qu'une fois, par la catégorie à laquelle il est rattaché.
+            # La passe ne porte que sur les catégories suivies par ce profil — hors
+            # catégorie déterministe et hors flux exclus, voir `_articles_a_fusionner`
+            # — et elle est refaite ici, par profil : la lecture partagée de la tournée
+            # ne partage pas les sujets. La lecture elle-même est isolée par catégorie :
+            # celle qui échoue n'empêche pas les autres d'aboutir.
             articles_par_categorie, erreurs_lecture = self._lire_categories(categories, day)
             sujets = dedoublonnage.fusionner(
-                article
-                for articles in articles_par_categorie.values()
-                for article in articles
+                self._articles_a_fusionner(categories, articles_par_categorie)
             )
             sujets_par_categorie: dict[str, list[Sujet]] = {category: [] for category in categories}
             # Rattaché à la catégorie sous laquelle son premier article a été lu, qui
@@ -338,13 +339,36 @@ class DigestService:
                 for categorie in categories
                 if not self._config.est_deterministe(categorie)
             ]
-        # Une catégorie déterministe (avis CERT-FR) passe en premier, l'ordre des autres
-        # est conservé (`sorted` est stable) : ses avis sont alors lus en premier, donc
-        # premiers dans la fusion en sujets, et un sujet qui la touche lui est rattaché —
-        # c'est elle qui le racontera, avec le bonus de sources qui va avec, sans modèle.
+        # Une catégorie déterministe (avis CERT-FR) passe en premier dans le digest et
+        # l'email, l'ordre des autres est conservé (`sorted` est stable). Elle ne
+        # participe pas pour autant à la fusion en sujets : gérée à part, déterministe,
+        # hors du pipeline LLM (`_articles_a_fusionner` l'écarte de la passe).
         return sorted(
             categories, key=lambda categorie: not self._config.est_deterministe(categorie)
         )
+
+    def _articles_a_fusionner(
+        self, categories: list[str], articles_par_categorie: dict[str, list[Article]]
+    ) -> list[Article]:
+        """Les articles de la passe de fusion : ceux des seules catégories servies au profil.
+
+        Servies, au sens de `categories_servies` : catalogue et clé `categories` du
+        document de profil. En sont écartés la catégorie déterministe CERT-FR (gérée
+        à part : ses avis ne sont jamais rattachés à un sujet des autres catégories, ni
+        l'inverse) et les articles des flux exclus (un flux que la personne ne veut pas
+        lire ne doit ni ancrer un sujet ni y entraîner un article). Conséquence : un
+        article retiré de sa catégorie parce que son sujet est raconté ailleurs l'est
+        toujours vers une catégorie suivie par ce profil, il ne peut pas disparaître
+        du digest.
+        """
+        exclus = self._config.flux_exclus
+        return [
+            article
+            for category in categories
+            if not self._config.est_deterministe(category)
+            for article in articles_par_categorie.get(category, [])
+            if not exclus.exclut(article)
+        ]
 
     def _lire_categories(
         self, categories: list[str], day: dt.date
@@ -354,8 +378,9 @@ class DigestService:
         Renvoie les articles par catégorie, et l'erreur de lecture par catégorie :
         une catégorie illisible ne bloque pas la journée, elle produira un digest
         « interrompu » — et comme toute catégorie interrompue, elle empêchera l'envoi
-        de l'email de la journée. Lire d'abord, tout fusionner ensuite, est ce qui
-        permet à `dedoublonnage.fusionner` de voir les doublons inter-catégories.
+        de l'email de la journée. Lire d'abord, fusionner ensuite, est ce qui permet
+        à `dedoublonnage.fusionner` de voir les doublons inter-catégories des
+        catégories servies au profil (`_articles_a_fusionner` borne la passe).
         """
         articles_par_categorie: dict[str, list[Article]] = {}
         erreurs_lecture: dict[str, Exception] = {}
@@ -401,9 +426,7 @@ class DigestService:
             if erreur_lecture is not None:
                 raise erreur_lecture
             if deterministe:
-                digest = self._build_certfr(
-                    category, articles or [], day, day_dir, slug, sujets or []
-                )
+                digest = self._build_certfr(category, articles or [], day, day_dir, slug)
             else:
                 digest = self._build_category(
                     category, articles or [], day, day_dir, slug, write_tags, journal, regle,
@@ -471,7 +494,6 @@ class DigestService:
         day: dt.date,
         day_dir: pathlib.Path,
         slug: str,
-        sujets: list[Sujet],
     ) -> CategoryDigest:
         """La catégorie routée hors du pipeline LLM : ni scoring, ni résumé, ni voix.
 
@@ -490,10 +512,10 @@ class DigestService:
         dont il faudrait retenir la version.
 
         Les articles viennent de `run` : la lecture est faite une fois pour toute la
-        journée, et la fusion en sujets a déjà eu lieu. Les sujets rattachés à cette
-        catégorie portent le bonus de sources : un avis CERT-FR couvert par des articles
-        d'autres catégories voit son rang augmenter d'autant, en mémoire, sans qu'aucun
-        modèle ne soit appelé.
+        journée. Cette catégorie est hors de la passe de fusion (`_articles_a_fusionner`) :
+        ses avis ne sont jamais rattachés à un sujet d'une autre catégorie, ni l'inverse
+        — un avis CERT-FR ne disparaît jamais derrière un article de veille, et un
+        article de veille ne disparaît jamais derrière un avis.
         """
         console.category(category, f"{len(articles)} avis (traitement déterministe)")
 
@@ -508,7 +530,7 @@ class DigestService:
                 deterministe=True,
             )
 
-        revue = self._certfr_service.lire(articles, self._bonus_par_article(sujets))
+        revue = self._certfr_service.lire(articles)
         console.detail(revue.phrase)
         return CategoryDigest(
             category=category,
@@ -533,12 +555,21 @@ class DigestService:
         console.category(category, f"{len(articles)} article(s)")
         # `articles` garde toute la journée, pour le marquage lu ; seuls les articles
         # des sujets rattachés à cette catégorie sont notés et résumés ici : un sujet
-        # n'est raconté qu'une fois, par une seule catégorie. Les flux exclus d'abord :
-        # `--limit` borne ce qui serait vraiment traité, pas des articles qu'on aurait
-        # de toute façon écartés.
+        # n'est raconté qu'une fois, par une seule catégorie. Les flux exclus sont
+        # écartés sur tous les articles lus, pas seulement sur les rattachés : un
+        # article de flux exclu ne participe pas à la fusion, il reste donc dans sa
+        # catégorie d'origine. `--limit` borne ensuite ce qui serait vraiment traité,
+        # pas des articles qu'on aurait de toute façon écartés.
         articles_rattaches = [article for sujet in sujets for article in sujet.articles]
-        hors_exclus = self._hors_flux_exclus(articles_rattaches)
-        articles_a_traiter = hors_exclus
+        # Le filtre des flux exclus est calculé sur tous les articles lus (une seule
+        # ligne de suivi), puis appliqué aux rattachés : un article venu d'une autre
+        # catégorie par la fusion reste éligible s'il n'est pas d'un flux exclu.
+        exclus = self._config.flux_exclus
+        hors_exclus = self._hors_flux_exclus(articles)
+        ids_exclus = {article.item_id for article in articles if exclus.exclut(article)}
+        articles_a_traiter = [
+            article for article in articles_rattaches if article.item_id not in ids_exclus
+        ]
         if self._config.limite_articles is not None:
             articles_a_traiter = articles_a_traiter[:self._config.limite_articles]
             console.detail(f"{len(articles_a_traiter)} article(s) traité(s) (limite --limit)")
@@ -550,20 +581,20 @@ class DigestService:
             # une journée vide : « aucun nouvel article » mentirait au lecteur comme au
             # journal, qui en compte N. La phrase dit ce qui s'est passé, l'email et
             # `--send-only` la relisent.
-            if articles and not articles_rattaches:
-                summary_text = all_merged_message(category, len(articles))
-                console.detail(
-                    f"tous rattachés à un sujet d'une autre catégorie : {marker_path.name} "
-                    "(ni IA ni synthèse vocale)"
-                )
-            elif articles and not hors_exclus:
+            if not articles:
+                summary_text = no_article_message(category)
+                console.detail(f"aucun article : {marker_path.name} (ni IA ni synthèse vocale)")
+            elif not hors_exclus:
                 summary_text = all_excluded_message(category, len(articles))
                 console.detail(
                     f"tous de flux exclus : {marker_path.name} (ni IA ni synthèse vocale)"
                 )
             else:
-                summary_text = no_article_message(category)
-                console.detail(f"aucun article : {marker_path.name} (ni IA ni synthèse vocale)")
+                summary_text = all_merged_message(category, len(articles))
+                console.detail(
+                    f"tous rattachés à un sujet d'une autre catégorie : {marker_path.name} "
+                    "(ni IA ni synthèse vocale)"
+                )
             return CategoryDigest(
                 category=category,
                 articles=articles,
@@ -783,9 +814,11 @@ class DigestService:
 
         Chaque source supplémentaire d'un sujet ajoute `bonus_sources` points à la
         note de ses articles, plafonnés à 10. C'est un calcul en mémoire sur les notes
-        lues ou calculées : ni l'empreinte de scoring ni le cache ne changent, une note
-        relue des tags reste valide et aucun re-scoring n'est induit. Sans bonus
-        (`0`), les notes sont rendues telles quelles.
+        lues ou calculées, par profil : les `sujets` sont ceux de la seule fusion de ce
+        `run`, jamais ceux d'un autre profil de la tournée — ni l'empreinte de scoring
+        ni le cache ne changent, une note relue des tags reste valide et aucun
+        re-scoring n'est induit, aucun modèle n'est appelé pour la fusion ni le bonus.
+        Sans bonus (`0`), les notes sont rendues telles quelles.
         """
         bonus = self._config.bonus_sources
         if not bonus:
@@ -801,24 +834,6 @@ class DigestService:
                         note, sujet.nb_sources, bonus
                     )
         return avec_bonus
-
-    def _bonus_par_article(self, sujets: list[Sujet]) -> dict[str, int]:
-        """Les points de bonus de chaque article d'un sujet multi-sources, {item_id: points}.
-
-        Le pendant de `_appliquer_bonus` pour une catégorie déterministe, qui n'a pas de
-        note à bonifier : c'est le rang de criticité de l'avis qui monte. Même règle :
-        chaque source supplémentaire ajoute `bonus_sources` points. Appliqué en mémoire
-        seulement, jamais écrit dans un journal, et aucun modèle n'est appelé.
-        """
-        bonus = self._config.bonus_sources
-        if not bonus:
-            return {}
-        return {
-            article.item_id: max(0, sujet.nb_sources - 1) * bonus
-            for sujet in sujets
-            if sujet.nb_sources > 1
-            for article in sujet.articles
-        }
 
     @staticmethod
     def _to_payload(article: Article) -> dict:

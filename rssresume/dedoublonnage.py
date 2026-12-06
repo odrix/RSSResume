@@ -7,8 +7,14 @@ Le nombre de sources qui couvrent un fait est aussi un signal d'importance que
 rien n'exploitait : c'est le bonus de score, appliqué par sujet après le scoring.
 
 La fusion passe ici, et avant la boucle des catégories : elle porte sur la journée
-entière, pas sur une catégorie, puisque c'est justement entre catégories que les
-doublons vivent. Deux règles, de la plus sûre à la plus prudente :
+du profil, pas sur une catégorie, puisque c'est justement entre catégories que les
+doublons vivent. Ce qui lui est donné est borné par l'appelant (`DigestService.run`,
+par profil) : seules les catégories servies à ce profil — hors catégorie
+déterministe CERT-FR gérée à part, hors flux exclus — y entrent, de sorte qu'un
+article fusionné atterrit toujours dans une catégorie que le profil suit et ne peut
+jamais manquer à son digest. La fonction elle-même ne sait rien des profils : elle
+fusionne ce qu'on lui donne, sans rien modifier en entrée. Deux règles, de la plus
+sûre à la plus prudente :
 
 1. URL exacte : le même lien partagé par deux flux est le même article ;
 2. similarité de titre : les dépêches du même fait n'ont pas toujours la même URL,
@@ -79,7 +85,12 @@ def _semblables(titre_a: tuple[str, ...], titre_b: tuple[str, ...]) -> bool:
 
 
 def fusionner(articles: Iterable[Article]) -> list[Sujet]:
-    """Les articles de la journée regroupés en sujets, dans l'ordre de lecture.
+    """Les articles donnés regroupés en sujets, dans l'ordre de lecture.
+
+    Pur calcul : les articles en entrée ne sont pas modifiés, et les sujets rendus
+    ne partagent aucune structure mutable avec l'entrée ni entre deux appels, ce qui
+    permet à chaque profil d'une tournée de fusionner pour son seul compte sur une
+    lecture partagée.
 
     D'abord par URL exacte, puis par similarité de titre : un article rejoint le
     premier sujet dont l'URL est identique, sinon le premier dont le titre est

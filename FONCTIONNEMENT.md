@@ -67,11 +67,13 @@ qui sont routées vers le traitement déterministe des avis CERT-FR : elles pass
 l'étape 6 sans toucher aux étapes 3, 4 ni 5, ni scoring, ni résumé, ni synthèse vocale. Voir
 [Le traitement déterministe des avis CERT-FR](#le-traitement-déterministe-des-avis-cert-fr).
 
-Parmi les catégories retenues, les déterministes passent **en premier** (l'ordre des autres est
-conservé) : leurs avis sont lus en premier, donc premiers dans la fusion en sujets, et un sujet
-qui les touche leur est rattaché — un avis CERT-FR couvert par des articles d'autres catégories
-reçoit alors le même bonus de score que n'importe quel autre sujet, appliqué à son rang de
-criticité, toujours sans aucun appel de modèle.
+Parmi les catégories retenues, les déterministes passent **en premier** dans le digest et
+l'email (l'ordre des autres est conservé). Elles sont en revanche **hors de la passe de
+fusion** : la fusion en sujets ne porte, par profil, que sur les catégories servies à ce
+profil — hors catégorie déterministe, hors flux exclus — calculée à chaque `run` pour ce
+seul profil. Un avis CERT-FR et un article de veille de même URL ne fusionnent donc pas :
+chacun reste dans sa catégorie, et aucun article ne disparaît du digest d'un profil à cause
+d'une fusion.
 
 Le choix est fait dans `DigestService._build_digest`, **à l'intérieur** du `runlog.category_scope` :
 le journal, le slug et l'écriture du fichier restent les mêmes des deux côtés, seul le contenu de

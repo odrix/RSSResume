@@ -710,6 +710,21 @@ class BonusSourcesTests(PipelineHarness, unittest.TestCase):
 
         self.assertEqual([], digests[0].selected)
 
+    def test_la_fusion_et_le_bonus_n_appellent_pas_le_scorer(self):
+        """Fusion et bonus sont un pur calcul en mémoire : l'unique appel au noteur est
+        le scoring des articles, il n'y en a aucun pour la fusion ni pour le bonus."""
+        articles = self._articles_meme_sujet()
+        notes = [self.note("item-1", 6), self.note("item-2", 6)]
+
+        _, scorer, digests = self._run(articles, notes)
+
+        # Un seul appel : le scoring des deux articles du sujet, rien d'autre.
+        scorer.assert_called_once()
+        self.assertEqual({"item-1", "item-2"}, {a["id"] for a in scorer.call_args.args[0]})
+        # Le bonus est porté par les notes en mémoire, sans nouvel appel au noteur.
+        self.assertEqual(7, digests[0].notes["item-1"].score)
+        self.assertEqual(7, digests[0].notes["item-2"].score)
+
     def test_le_cache_relu_des_tags_reste_valide_aucun_rescoring_induit(self):
         """Des notes relues du cache, le bonus s'applique sans réécriture ni re-scoring."""
         cache = FakeCacheScoring()
@@ -725,6 +740,63 @@ class BonusSourcesTests(PipelineHarness, unittest.TestCase):
         # La sélection a pourtant lieu, sur la note relue plus le bonus.
         self.assertEqual({"item-1", "item-2"}, {a.item_id for a in digests[0].selected})
         self.assertEqual(["item-1", "item-2"], client.digested)
+
+
+class BonusParProfilTests(PipelineHarness, unittest.TestCase):
+    """Fusion et bonus calculés par profil, jamais partagés entre profils (revue PR).
+
+    Deux `DigestService` partagent le même client FreshRSS, donc la même lecture (comme
+    la tournée), avec un même sujet (même URL) en deux catégories. Le profil qui suit
+    les deux catégories fusionne le sujet et bonifie ses notes ; celui qui n'en suit
+    qu'une garde son article seul, sans bonus — la fusion du premier ne touche pas le
+    digest du second.
+    """
+
+    URL_COMMUNE = "https://example.com/sujet"
+
+    def _service(self, tmpdir, client, **overrides):
+        return DigestService(
+            config=dataclasses.replace(
+                make_config(tmpdir), categories=["Tech", "News"], **overrides
+            ),
+            freshrss_client=client,
+            scorer=FakeScorer(
+                [self.note("item-tech", 6), self.note("item-news", 6)]
+            ),
+            cache_scoring=FakeCacheScoring(),
+            summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
+            audio_generator=FakeAudioGenerator(),
+            email_sender=FakeEmailSender(),
+        )
+
+    def test_la_fusion_et_le_bonus_sont_propres_a_chaque_profil(self):
+        tech = dataclasses.replace(make_article("item-tech"), url=self.URL_COMMUNE)
+        news = dataclasses.replace(
+            make_article("item-news"), category="News", url=self.URL_COMMUNE
+        )
+        # Une seule lecture, partagée entre les deux services comme dans la tournée.
+        client = FakeFreshRSSClient({"Tech": [tech], "News": [news]})
+
+        with tempfile.TemporaryDirectory() as tmpdir_a, tempfile.TemporaryDirectory() as tmpdir_b:
+            # Profil A suit Tech et News : le sujet est à deux sources chez lui.
+            digests_a = self._service(tmpdir_a, client).run(DAY, send_email=False)
+            # Profil B ne suit que Tech : l'article de News n'entre pas dans sa passe.
+            digests_b = self._service(
+                tmpdir_b, client, categories_abonnees=("Tech",)
+            ).run(DAY, send_email=False)
+
+        tech_a = next(d for d in digests_a if d.category == "Tech")
+        # Chez A, le sujet est rattaché à Tech et ses deux articles prennent le bonus.
+        self.assertEqual({"item-tech", "item-news"}, set(tech_a.notes))
+        self.assertEqual(7, tech_a.notes["item-tech"].score)
+        self.assertEqual(7, tech_a.notes["item-news"].score)
+        self.assertEqual({"item-tech", "item-news"}, {a.item_id for a in tech_a.selected})
+
+        # Chez B, une seule catégorie servie : l'article reste seul, sans bonus, et
+        # il ne disparaît pas du digest pour autant.
+        self.assertEqual(["Tech"], [d.category for d in digests_b])
+        self.assertEqual(["item-tech"], [a.item_id for a in digests_b[0].articles])
+        self.assertEqual(6, digests_b[0].notes["item-tech"].score)
 
 
 if __name__ == "__main__":

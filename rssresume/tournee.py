@@ -36,7 +36,10 @@ class Tournee:
 
     `config` est celle de l'installation ; `Annuaire` dit qui servir et lit chaque
     profil ; le client FreshRSS est partagé pour que les catégories et les articles ne
-    soient lus qu'une fois, quel que soit le nombre de profils.
+    soient lus qu'une fois, quel que soit le nombre de profils. La session partagée ne
+    partage que les lectures : chaque `DigestService` fusionne les sujets et applique le
+    bonus de sources pour son seul profil, sur ses seules catégories servies, sans que
+    la fusion d'un profil ne touche le digest d'un autre.
     """
 
     def __init__(

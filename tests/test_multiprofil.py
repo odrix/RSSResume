@@ -707,6 +707,105 @@ class TourneeTests(unittest.TestCase):
                     self.assertEqual(attendus, [axe.slug for axe in appel.kwargs["axes"]], nom)
 
 
+class TourneeFusionParProfilTests(unittest.TestCase):
+    """Fusion et bonus calculés par profil dans la tournée (revue PR BL-029).
+
+    Deux profils aux catégories suivies différentes, un même sujet (même URL) en deux
+    catégories : aucun article ne disparaît du digest d'aucun profil, et le bonus de
+    sources n'est appliqué que chez le profil dont la fusion a plusieurs sources.
+    """
+
+    URL_COMMUNE = "https://example.com/fait"
+
+    def _tournee(self, tmpdir, documents):
+        dossier = pathlib.Path(tmpdir) / "profils"
+        dossier.mkdir()
+        for nom, document in documents.items():
+            ecrire(dossier, f"{nom}.json", document)
+        annuaire = AnnuaireDossierCatalogue(dossier, catalogue_public("Tech", "News"))
+        tech = dataclasses.replace(article("item-tech"), url=self.URL_COMMUNE)
+        news = dataclasses.replace(article("item-news"), category="News", url=self.URL_COMMUNE)
+        client = FreshRSSQuiOublieLesLus({"Tech": [tech], "News": [news]})
+        vus: dict[str, list[tuple[str, list[str], list[str]]]] = {}
+        notes: dict[str, dict[str, int]] = {}
+        noteurs: dict[str, FakeScorer] = {}
+
+        def assembleur(config, freshrss):
+            noteurs[config.username] = FakeScorer(side_effect=noter_neuf)
+
+            class Espion(DigestService):
+                def run(service, day, **kwargs):
+                    digests = DigestService.run(service, day, **kwargs)
+                    vus[config.username] = [
+                        (
+                            d.category,
+                            sorted(a.item_id for a in d.articles),
+                            sorted(a.item_id for a in d.selected),
+                        )
+                        for d in digests
+                    ]
+                    notes[config.username] = {
+                        item_id: note.score
+                        for d in digests
+                        for item_id, note in (d.notes or {}).items()
+                    }
+                    return digests
+
+            return Espion(
+                config=config,
+                freshrss_client=freshrss.pour(config.username),
+                summary_generator=SummaryGenerator(None),
+                audio_generator=FakeAudioGenerator(),
+                email_sender=FakeEmailSender(),
+                scorer=noteurs[config.username],
+            )
+
+        config = make_config(pathlib.Path(tmpdir) / "output")
+        return Tournee(config, annuaire, client, assembleur), client, vus, notes, noteurs
+
+    def test_un_sujet_en_deux_categories_ne_fait_disparaître_aucun_article(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tournee, client, vus, notes, noteurs = self._tournee(
+                tmpdir,
+                {
+                    "adrien": {"profil": "A", "categories": ["Tech", "News"]},
+                    "bea": {"profil": "B", "categories": ["Tech"]},
+                },
+            )
+
+            self.assertEqual([], tournee.run(JOUR, send_email=False))
+
+            # Adrien suit les deux catégories : le sujet est rattaché à Tech, qui retient
+            # les deux articles ; News ne le reprend pas mais le garde dans ses lus.
+            self.assertEqual(
+                [("Tech", ["item-tech"], ["item-news", "item-tech"]), ("News", ["item-news"], [])],
+                vus["adrien"],
+            )
+            # Bea ne suit que Tech : l'article de News n'entre pas dans sa passe de
+            # fusion, son article à lui reste chez lui, non fusionné.
+            self.assertEqual([("Tech", ["item-tech"], ["item-tech"])], vus["bea"])
+            # Non-disparition : chaque profil retrouve tous les articles de ses
+            # catégories servies dans son digest.
+            self.assertEqual(
+                {"item-tech", "item-news"},
+                {item for _, articles, _ in vus["adrien"] for item in articles},
+            )
+            self.assertEqual(
+                {"item-tech"}, {item for _, articles, _ in vus["bea"] for item in articles}
+            )
+            # Bonus par profil : +1 seulement chez Adrien, dont le sujet a deux sources.
+            self.assertEqual({"item-tech": 10, "item-news": 10}, notes["adrien"])
+            self.assertEqual({"item-tech": 9}, notes["bea"])
+            # Le noteur n'a été appelé que pour le scoring, une fois par catégorie servie.
+            self.assertEqual(1, noteurs["adrien"].score_articles.call_count)
+            self.assertEqual(1, noteurs["bea"].score_articles.call_count)
+            # Tout est marqué lu une seule fois, à la fin de la tournée.
+            self.assertEqual(1, client.appels_marquage)
+            self.assertEqual(
+                {"item-tech", "item-news"}, {a.item_id for a in client.marked_as_read}
+            )
+
+
 def article_de(categorie, item_id):
     return dataclasses.replace(article(item_id), category=categorie)
 
