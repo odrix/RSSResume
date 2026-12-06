@@ -19,11 +19,26 @@ import re
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from rssresume import llm
 from rssresume.annuaire_sqlite import AnnuaireSqlite
+from rssresume.apercu import ServiceApercu
 from rssresume.api.routes import ROUTES, ErreurApi, Route
 from rssresume.api.sorties import Audio, Sorties
-from rssresume.config import ENV_API_TOKEN, ENV_TIMEZONE, load_timezone
+from rssresume.config import (
+    DEFAULT_ARTICLE_CHAR_LIMIT,
+    ENV_API_TOKEN,
+    ENV_APERCU_LIMITE_JOUR,
+    ENV_CERTFR_CATEGORIES,
+    ENV_TIMEZONE,
+    AppConfig,
+    _split_categories,
+    _split_csv,
+    _split_thresholds,
+    load_apercu_limite_jour,
+    load_timezone,
+)
 from rssresume.desabonnement import OBJET_DESABONNEMENT, Desabonnement, Signataire
+from rssresume.llm import providers
 from rssresume.profil import ENV_PROFILES_DB, Annuaire
 from rssresume.redigest import Redigesteur
 from rssresume.retours import OBJET_RETOUR, LienRetour
@@ -104,6 +119,46 @@ class Plage:
         return cls(debut, min(int(fin), taille - 1) if fin else taille - 1)
 
 
+def _config_apercu(annuaire: AnnuaireSqlite) -> AppConfig:
+    """La configuration de l'aperçu, lue de l'environnement comme celle du travailleur.
+
+    Les identifiants FreshRSS ne sont pas exigés ici : le processus API les partage
+    avec le travailleur en production, mais un test de l'API ne les pose pas, et un
+    aperçu sans eux échouera à la lecture de FreshRSS, pas au démarrage du serveur.
+    Le catalogue vient de la base, comme pour la tournée.
+    """
+    return AppConfig(
+        freshrss_base_url=(os.getenv("FRESHRSS_BASE_URL") or "").strip(),
+        freshrss_username=(os.getenv("FRESHRSS_USERNAME") or "").strip(),
+        freshrss_api_password=(os.getenv("FRESHRSS_API_PASSWORD") or "").strip(),
+        output_dir=pathlib.Path((os.getenv("RSSRESUME_OUTPUT_DIR") or "").strip() or "output"),
+        categories=_split_csv(os.getenv("RSSRESUME_CATEGORIES")),
+        excluded_categories=_split_csv(os.getenv("RSSRESUME_EXCLUDED_CATEGORIES")),
+        summary_language=(os.getenv("RSSRESUME_SUMMARY_LANGUAGE") or "fr").strip() or "fr",
+        timezone=load_timezone(os.getenv(ENV_TIMEZONE)),
+        profil="",
+        score_threshold=int(os.getenv("RSSRESUME_SCORE_THRESHOLD") or "7"),
+        category_thresholds=_split_thresholds(
+            os.getenv("RSSRESUME_CATEGORY_THRESHOLDS"), "RSSRESUME_CATEGORY_THRESHOLDS"
+        ),
+        fallback_threshold=int(os.getenv("RSSRESUME_FALLBACK_THRESHOLD") or "5"),
+        min_digest_items=int(os.getenv("RSSRESUME_MIN_DIGEST_ITEMS") or "5"),
+        max_digest_items=int(os.getenv("RSSRESUME_MAX_DIGEST_ITEMS") or "12"),
+        article_char_limit=int(os.getenv("RSSRESUME_ARTICLE_CHAR_LIMIT") or str(DEFAULT_ARTICLE_CHAR_LIMIT)),
+        smtp_host=None,
+        smtp_port=587,
+        smtp_username=None,
+        smtp_password=None,
+        smtp_from=None,
+        smtp_to=[],
+        smtp_use_tls=True,
+        smtp_use_ssl=False,
+        certfr_categories=_split_categories(os.getenv(ENV_CERTFR_CATEGORIES), ENV_CERTFR_CATEGORIES),
+        catalogue=annuaire.catalogue(),
+        apercu_limite_jour=load_apercu_limite_jour(os.getenv(ENV_APERCU_LIMITE_JOUR)),
+    )
+
+
 class ApplicationApi:
     """Ce que le serveur sert : le jeton attendu, et les routes montées sur les profils."""
 
@@ -114,6 +169,7 @@ class ApplicationApi:
         sorties: Sorties,
         passage: DailySchedule | None = None,
         redigesteur: Redigesteur | None = None,
+        apercu: ServiceApercu | None = None,
     ):
         jeton = valider_jeton(jeton)
         self._jeton = jeton.encode("utf-8")
@@ -131,7 +187,7 @@ class ApplicationApi:
         desabonnement = Desabonnement(Signataire(jeton, OBJET_DESABONNEMENT))
         lien_retour = LienRetour(Signataire(jeton, OBJET_RETOUR))
         self.routes: list[Route] = [
-            route(annuaire, sorties, passage, gabarits, desabonnement, lien_retour, redigesteur)
+            route(annuaire, sorties, passage, gabarits, desabonnement, lien_retour, redigesteur, apercu)
             for route in ROUTES
         ]
 
@@ -152,7 +208,14 @@ class ApplicationApi:
             )
         sorties = Sorties(pathlib.Path((os.getenv("RSSRESUME_OUTPUT_DIR") or "").strip() or "output"))
         passage = DailySchedule.from_env(load_timezone(os.getenv(ENV_TIMEZONE)))
-        return cls(jeton, annuaire, sorties, passage)
+
+        apercu = ServiceApercu(
+            _config_apercu(annuaire),
+            annuaire,
+            llm.for_action(providers.SCORING),
+            load_apercu_limite_jour(os.getenv(ENV_APERCU_LIMITE_JOUR)),
+        )
+        return cls(jeton, annuaire, sorties, passage, apercu=apercu)
 
     def authentifie(self, entete: str | None) -> bool:
         """Vrai pour `Bearer <jeton>`. Comparaison à temps constant : la durée d'un refus

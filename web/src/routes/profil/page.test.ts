@@ -1,6 +1,6 @@
 import { render } from 'svelte/server';
 import { describe, expect, it, vi } from 'vitest';
-import { REGIMES, type CategoriesProposees, type Profil, type ProfilSaisi } from '#lib/profil.js';
+import { REGIMES, type Apercu, type CategoriesProposees, type Profil, type ProfilSaisi } from '#lib/profil.js';
 import { monter } from '#lib/server/outils-test.js';
 import Page from './+page.svelte';
 
@@ -61,6 +61,72 @@ function cochees(html: string): string[] {
 function section(html: string, texte: string): string {
 	return (html.match(/<details[\s\S]*?<\/details>/g) ?? []).find((details) => details.includes(texte)) ?? '';
 }
+
+/** Un aperçu tel que l'action nommée `apercu` le rend : deux catégories, un repli,
+ * des retenus triés et un « juste sous le seuil ». */
+const APERCU: Apercu = {
+	username: 'moi',
+	jour: '2026-11-22',
+	articles_lus: 7,
+	retenus: 3,
+	rang_jour: 2,
+	limite_jour: 5,
+	categories: [
+		{
+			categorie: 'Cybersécurité',
+			seuil: 7,
+			seuil_applique: 7,
+			repliee: false,
+			articles_lus: 4,
+			articles: [
+				{
+					titre: 'Faille critique',
+					source: 'CERT-FR',
+					url: 'https://example.com/a',
+					score: 9,
+					thematique: 'cyber',
+					angle: 'Touche votre stack.'
+				},
+				{
+					titre: 'Campagne de phishing',
+					source: 'ANSSI',
+					url: 'https://example.com/b',
+					score: 8,
+					thematique: 'cyber',
+					angle: ''
+				}
+			],
+			juste_sous_le_seuil: [
+				{
+					titre: 'Mise à jour de routine',
+					source: 'Vendor',
+					url: 'https://example.com/c',
+					score: 6,
+					thematique: 'autre',
+					angle: ''
+				}
+			]
+		},
+		{
+			categorie: 'Tech generaliste',
+			seuil: 7,
+			seuil_applique: 5,
+			repliee: true,
+			articles_lus: 3,
+			articles: [
+				{
+					titre: 'Nouveau framework',
+					source: 'Blog tech',
+					url: 'https://example.com/d',
+					score: 6,
+					thematique: 'stack',
+					angle: 'À évaluer pour le prochain sprint.'
+				}
+			],
+			juste_sous_le_seuil: []
+		}
+	]
+};
 
 /** Le bloc `<fieldset>` qui contient `texte`. */
 function bloc(html: string, texte: string): string {
@@ -271,6 +337,85 @@ describe('page Mon profil', () => {
 		expect(html).not.toContain('rubriques et catégories');
 		expect(html).toContain('Remplace le texte, le régime de sécurité, les rubriques par ceux');
 		expect(champs(html, 'categories_editees')).toEqual([]);
+	});
+});
+
+describe('bloc aperçu de la veille', () => {
+	it('s’affiche au-dessus du formulaire, avec son en-tête complet', () => {
+		const html = rendre({}, { saisie: PROFIL, apercu: APERCU });
+		const bloc = html.indexOf('Aperçu de la veille du 2026-11-22');
+		expect(bloc).toBeGreaterThan(-1);
+		expect(bloc).toBeLessThan(html.indexOf('<form method="POST"'));
+		expect(html).toContain('3 article(s) retenu(s) sur 7 lu(s)');
+		expect(html).toContain('aucun tag posé, rien marqué comme lu');
+		expect(html).toContain("2ᵉ aperçu aujourd'hui, limite 5 par jour");
+	});
+
+	it('garde la saisie en cours dans les champs du formulaire', () => {
+		const saisie: ProfilSaisi = { ...PROFIL, profil: 'Texte en cours de rédaction' };
+		const html = rendre({}, { saisie, apercu: APERCU });
+		expect(html).toContain('Texte en cours de rédaction');
+		expect(html).toContain('Aperçu de la veille du 2026-11-22');
+	});
+
+	it('un bloc repliable par catégorie, portant le seuil appliqué et la mention « repli »', () => {
+		const html = rendre({}, { saisie: PROFIL, apercu: APERCU });
+		const cyber = section(html, 'Cybersécurité');
+		expect(cyber).not.toHaveLength(0);
+		expect(cyber).toContain('seuil appliqué 7');
+		expect(cyber).not.toContain('(repli)');
+		const tech = section(html, 'Tech generaliste');
+		expect(tech).toContain('seuil appliqué 5');
+		expect(tech).toContain('(repli)');
+	});
+
+	it('ouvre les blocs à deux catégories au plus, les replie au-delà', () => {
+		const deux = rendre({}, { saisie: PROFIL, apercu: APERCU });
+		expect(section(deux, 'Cybersécurité')).toMatch(/<details[^>]*\sopen/);
+		const troisieme: Apercu = {
+			...APERCU,
+			categories: [
+				...APERCU.categories,
+				{
+					categorie: 'Réglementaire',
+					seuil: 7,
+					seuil_applique: 7,
+					repliee: false,
+					articles_lus: 0,
+					articles: [],
+					juste_sous_le_seuil: []
+				}
+			]
+		};
+		const trois = rendre({}, { saisie: PROFIL, apercu: troisieme });
+		expect(section(trois, 'Cybersécurité')).not.toMatch(/<details[^>]*\sopen/);
+		expect(section(trois, 'Réglementaire')).not.toMatch(/<details[^>]*\sopen/);
+	});
+
+	it('trie les retenus par score décroissant, avec note, source et angle', () => {
+		const html = rendre({}, { saisie: PROFIL, apercu: APERCU });
+		const bloc = section(html, 'Cybersécurité');
+		expect(bloc.indexOf('Faille critique')).toBeGreaterThan(-1);
+		expect(bloc.indexOf('Faille critique')).toBeLessThan(bloc.indexOf('Campagne de phishing'));
+		expect(bloc).toContain('9/10');
+		expect(bloc).toContain('(CERT-FR)');
+		expect(bloc).toContain('Touche votre stack.');
+	});
+
+	it('montre le bloc « juste sous le seuil » de chaque catégorie', () => {
+		const html = rendre({}, { saisie: PROFIL, apercu: APERCU });
+		expect(html).toContain('Juste sous le seuil (1)');
+		expect(html).toContain('Mise à jour de routine');
+		expect(html).toContain('6/10');
+	});
+
+	it('met le bouton « Aperçu » à côté d’Enregistrer, postant vers l’action nommée', () => {
+		const html = rendre({});
+		const apercu = html.indexOf('formaction="/profil?/apercu"');
+		const enregistrer = html.indexOf('>Enregistrer</button>');
+		expect(apercu).toBeGreaterThan(-1);
+		expect(apercu).toBeLessThan(enregistrer);
+		expect(html).toContain('>Aperçu</button>');
 	});
 });
 

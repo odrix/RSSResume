@@ -8,7 +8,7 @@
  */
 
 import type { ContenuJournee, Passage } from '#lib/journee.js';
-import type { CategoriesProposees, Gabarit, Profil, ProfilSaisi, ResumeProfil } from '#lib/profil.js';
+import type { Apercu, CategoriesProposees, Gabarit, Profil, ProfilSaisi, ResumeProfil } from '#lib/profil.js';
 import type { Avis } from '#lib/retour.js';
 
 export interface AudioJournee {
@@ -146,6 +146,13 @@ export class ClientApiResume {
 
 	modifierProfil(username: string, saisie: ProfilSaisi): Promise<Profil> {
 		return this.#json('PUT', this.#profil(username), corpsProfil(saisie, true));
+	}
+
+	/** L'aperçu de la veille avec la saisie en cours (non enregistrée) : un scoring complet
+	 * de la veille, facturé et limité par profil et par jour. Le travail dure des minutes,
+	 * d'où un délai relevé. */
+	apercu(username: string, saisie: ProfilSaisi): Promise<Apercu> {
+		return this.#json('POST', `${this.#profil(username)}/apercu`, corpsProfil(saisie, true), 120_000);
 	}
 
 	/** Pose ou retire la désactivation d'un profil (admin seulement côté site). Le flag vit
@@ -319,7 +326,7 @@ export class ClientApiResume {
 		return `${this.#profil(username)}/journees/${encodeURIComponent(date)}/retour`;
 	}
 
-	async #json<T>(methode: string, chemin: string, corps?: unknown): Promise<T> {
+	async #json<T>(methode: string, chemin: string, corps?: unknown, delaiMs?: number): Promise<T> {
 		const entetes: Record<string, string> = { Accept: 'application/json' };
 		let texte: string | undefined;
 		if (corps !== undefined) {
@@ -329,7 +336,7 @@ export class ClientApiResume {
 		const reponse = await this.#appeler(methode, chemin, {
 			entetes,
 			corps: texte,
-			signal: AbortSignal.timeout(this.#delaiMs)
+			signal: AbortSignal.timeout(delaiMs ?? this.#delaiMs)
 		});
 		if (!reponse.ok) throw await this.#erreur(reponse);
 		if (reponse.status === 204) return undefined as T;

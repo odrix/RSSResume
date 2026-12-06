@@ -185,6 +185,48 @@ export interface RefusSaisie {
 	message: string;
 }
 
+/** Un article retenu par l'aperçu, tel que `POST …/profils/{u}/apercu` le rend. */
+
+export interface ApercuArticle {
+	titre: string;
+	source: string;
+	url: string;
+	score: number;
+	thematique: string;
+	angle: string;
+}
+
+/** Une catégorie suivie de l'aperçu : ses retenus triés par score décroissant, le seuil
+ * appliqué (mention `repliee` comprise), et les articles à un point sous ce seuil. */
+
+export interface ApercuCategorie {
+	categorie: string;
+	seuil: number;
+	seuil_applique: number;
+	/** Vrai quand le seuil a été abaissé faute d'assez de retenus (jours creux). */
+	repliee: boolean;
+	articles_lus: number;
+	/** Les articles qui passeraient le seuil, triés par score décroissant. */
+	articles: ApercuArticle[];
+	/** Les articles notés exactement seuil appliqué − 1. */
+	juste_sous_le_seuil: ApercuArticle[];
+}
+
+/** L'aperçu de la veille avec la saisie en cours : un scoring complet, facturé et limité
+ * par profil et par jour. Lecture seule : aucun tag posé, rien marqué comme lu. */
+
+export interface Apercu {
+	username: string;
+	/** La date de la veille scorée, `YYYY-MM-DD`. */
+	jour: string;
+	articles_lus: number;
+	retenus: number;
+	/** « Nᵉ aperçu aujourd'hui » : le rang de celui-ci dans la journée. */
+	rang_jour: number;
+	limite_jour: number;
+	categories: ApercuCategorie[];
+}
+
 /** Le texte proposé à qui s'inscrit sans en écrire un.
  *
  * Volontairement court et lisible plutôt que le profil par défaut de l'appli : la
