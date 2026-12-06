@@ -10,6 +10,7 @@ import datetime as dt
 import pathlib
 import sqlite3
 import tempfile
+import threading
 import unittest
 import zoneinfo
 
@@ -208,6 +209,55 @@ class ServiceApercuTests(unittest.TestCase):
         self.assertEqual(2, retenus)
         # Toujours aucun journal de journée écrit.
         self.assertEqual([], list(self.tmpdir.rglob("*.log.json")))
+
+    def test_deux_apercus_simultanes_ne_melangent_pas_leurs_journaux(self):
+        """Deux requêtes en même temps : chacune ne voit que son propre journal.
+
+        Le serveur API sert chaque requête dans son thread (`ThreadingHTTPServer`) :
+        avec un global de module, le second `capture()` écraserait le journal du
+        premier et le coût de l'un atterrirait dans le journal de l'autre.
+        """
+        barriere = threading.Barrier(2)
+        vus = {}
+
+        def record_et_rend(articles, profil=None, axes=None):
+            # Les deux requêtes sont dans leur `capture()` en même temps.
+            barriere.wait(timeout=10)
+            modele = f"modele-{threading.current_thread().name}"
+            runlog.record_chat("scoring", modele, {"prompt_tokens": 10, "completion_tokens": 5})
+            vus[threading.current_thread().name] = [c.model for c in runlog.active().calls]
+            return notes_de({"item-1": 9, "item-2": 8, "item-3": 6, "item-4": 4})
+
+        scorer = FakeScorer(side_effect=record_et_rend)
+        service = ServiceApercu(
+            self.config, self.annuaire, scorer, 5, freshrss=self.freshrss, cache_scoring=self.cache
+        )
+        saisie = {**SAISIE, "categories": ["Tech"]}
+
+        fils = [
+            threading.Thread(target=service.apercu, args=("moi", saisie), name="un"),
+            threading.Thread(target=service.apercu, args=("moi", saisie), name="deux"),
+        ]
+        for fil in fils:
+            fil.start()
+        for fil in fils:
+            fil.join(timeout=10)
+            self.assertFalse(fil.is_alive())
+
+        # Chaque fil n'a vu que son propre appel dans son propre journal actif.
+        self.assertEqual(["modele-un"], vus["un"])
+        self.assertEqual(["modele-deux"], vus["deux"])
+
+        # Les deux aperçus sont bien journalisés à part, un appel de scoring chacun.
+        connexion = sqlite3.connect(self.tmpdir / "profils.sqlite3")
+        try:
+            compte, appels = connexion.execute(
+                "SELECT COUNT(*), SUM(appels) FROM apercus WHERE username = 'moi'"
+            ).fetchone()
+        finally:
+            connexion.close()
+        self.assertEqual(2, compte)
+        self.assertEqual(2, appels)
 
 
 class ApercuApiTests(ServeurTestCase):

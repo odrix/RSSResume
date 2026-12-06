@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import pathlib
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -323,6 +324,93 @@ class ScopeTests(unittest.TestCase):
             with runlog.category_scope("Tech", "tech", DAY, pathlib.Path(tmpdir)):
                 pass
             self.assertIsNone(runlog.active())
+
+
+class ConcurrenceTests(unittest.TestCase):
+    """Deux contextes simultanés ne partagent pas leur journal actif.
+
+    L'API sert chaque requête dans son thread (`ThreadingHTTPServer`) et le re-digest
+    tourne dans un fil à part : chaque thread a son propre contexte, donc son propre
+    journal actif. Avec un global de module, deux aperçus simultanés intervertiraient
+    leurs journaux de coût.
+    """
+
+    def _lancer(self, cibles):
+        fils = [threading.Thread(target=cible) for cible in cibles]
+        for fil in fils:
+            fil.start()
+        for fil in fils:
+            fil.join(timeout=10)
+        for fil in fils:
+            self.assertFalse(fil.is_alive())
+
+    def test_deux_captures_simultanees_ne_melangent_pas_leurs_journaux(self):
+        """Deux aperçus simultanés : chacun ne voit que ses propres appels."""
+        barriere = threading.Barrier(2)
+        vus = {}
+
+        def apercu(nom, modele):
+            with runlog.capture() as journal:
+                # Les deux fils sont dans leur scope en même temps : avec un global
+                # de module, le second écraserait le journal du premier.
+                barriere.wait(timeout=10)
+                runlog.record_chat("scoring", modele, USAGE)
+                barriere.wait(timeout=10)
+                vus[nom] = [call.model for call in journal.calls]
+            # Le scope refermé, le contexte du fil retrouve son défaut.
+            self.assertIsNone(runlog.active())
+
+        self._lancer([
+            lambda: apercu("un", "modele-un"),
+            lambda: apercu("deux", "modele-deux"),
+        ])
+
+        self.assertEqual(["modele-un"], vus["un"])
+        self.assertEqual(["modele-deux"], vus["deux"])
+        self.assertIsNone(runlog.active())
+
+    def test_un_scope_ouvert_ici_n_est_pas_vu_d_un_autre_thread(self):
+        """La valeur posée dans ce contexte reste dans ce contexte."""
+        with runlog.capture() as journal:
+            vus = []
+
+            def lire():
+                vus.append(runlog.active())
+
+            fil = threading.Thread(target=lire)
+            fil.start()
+            fil.join(timeout=10)
+
+            runlog.record_chat("scoring", "gpt-4o-mini", USAGE)
+
+        self.assertEqual([None], vus)
+        self.assertEqual(1, len(journal.calls))
+
+    def test_deux_jours_simultanes_ne_rangent_pas_leurs_categories_chez_l_autre(self):
+        """Le rattachement journée <- catégorie reste dans le contexte de chaque fil."""
+        barriere = threading.Barrier(2)
+        jours = {}
+
+        def journee(nom, modele):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                racine = pathlib.Path(tmpdir)
+                with runlog.day_scope(DAY, racine) as jour:
+                    # Les deux journées sont ouvertes en même temps.
+                    barriere.wait(timeout=10)
+                    with runlog.category_scope("Tech", "tech", DAY, racine):
+                        runlog.record_chat("scoring", modele, USAGE)
+                    barriere.wait(timeout=10)
+                    jours[nom] = jour
+
+        self._lancer([
+            lambda: journee("un", "modele-un"),
+            lambda: journee("deux", "modele-deux"),
+        ])
+
+        self.assertEqual(["modele-un"], [c.model for c in jours["un"].cumul().calls])
+        self.assertEqual(["modele-deux"], [c.model for c in jours["deux"].cumul().calls])
+        self.assertEqual(1, len(jours["un"].enfants))
+        self.assertEqual(1, len(jours["deux"].enfants))
 
 
 class ArticleListingTests(unittest.TestCase):
