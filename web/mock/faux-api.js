@@ -167,6 +167,12 @@ export class FausseApi {
 	 * pour la route « tous profils ».
 	 * @type {{ username: string | null, jour: string, envoyer: boolean }[]} */
 	redigests = [];
+	/** Les aperçus demandés (`POST …/profils/{u}/apercu`), pour les tests.
+	 * @type {{ username: string, corps: any }[]} */
+	apercus = [];
+	/** Ce que `POST …/profils/{u}/apercu` rend ; absent, une réponse de démonstration.
+	 * @type {any} */
+	reponseApercu = null;
 	#rangRetour = 0;
 
 	/** @param {string} jeton */
@@ -298,6 +304,15 @@ export class FausseApi {
 			if (!this.profils.has(username)) return erreur(404, `profil inconnu : ${username}`);
 			if (methode !== 'GET') return erreur(405, 'méthode non prise en charge');
 			return json(200, this.couts.get(username) ?? coutsVides());
+		} else if (sous === 'apercu' && date === undefined) {
+			// Comme l'API : le profil doit exister, la saisie est validée comme un profil.
+			if (!this.profils.has(username)) return erreur(404, `profil inconnu : ${username}`);
+			if (methode !== 'POST') return erreur(405, 'méthode non prise en charge');
+			const corps = await lireJson(requete);
+			const invalide = valider(corps);
+			if (invalide) return erreur(422, invalide.message, invalide.champ);
+			this.apercus.push({ username, corps });
+			return json(200, this.reponseApercu ?? apercuDemo(username));
 		} else if (sous === 'journees' && date !== undefined && quoi === 'retour' && nom === undefined) {
 			// Comme l'API : la journée n'a pas à exister sur le disque, seule la date doit être valide.
 			if (!this.profils.has(username) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -770,6 +785,55 @@ async function lireJson(requete) {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * La réponse de démonstration de `POST …/profils/{u}/apercu` : deux catégories, des
+ * retenus triés par score décroissant, un repli et un « juste sous le seuil ».
+ * @param {string} username
+ */
+function apercuDemo(username) {
+	const veille = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+	/** @param {string} titre @param {string} source @param {number} score @param {string} angle */
+	const article = (titre, source, score, angle = '') => ({
+		titre,
+		source,
+		url: `https://example.com/${encodeURIComponent(titre)}`,
+		score,
+		thematique: 'cyber',
+		angle
+	});
+	return {
+		username,
+		jour: veille,
+		articles_lus: 7,
+		retenus: 3,
+		rang_jour: 1,
+		limite_jour: 5,
+		categories: [
+			{
+				categorie: 'Cybersécurité',
+				seuil: 7,
+				seuil_applique: 7,
+				repliee: false,
+				articles_lus: 4,
+				articles: [
+					article('Faille critique dans Traefik', 'CERT-FR', 9, 'Touche votre stack, correctif disponible.'),
+					article('Campagne de phishing ciblant les éditeurs', 'ANSSI', 8, 'Vos équipes sont la cible.')
+				],
+				juste_sous_le_seuil: [article('Mise à jour de routine', 'Vendor blog', 6)]
+			},
+			{
+				categorie: 'Tech generaliste',
+				seuil: 7,
+				seuil_applique: 5,
+				repliee: true,
+				articles_lus: 3,
+				articles: [article('Nouveau framework front', 'Blog tech', 6, 'À évaluer pour le prochain sprint.')],
+				juste_sous_le_seuil: [article('Test de casque audio', 'Hardware Mag', 4)]
+			}
+		]
+	};
 }
 
 /**

@@ -592,6 +592,33 @@ table et le calendrier, sans aucun appel, comme le promet `--send-only`.
 échec d'email les laisse non lus : le passage suivant les reprend, et le cache de scoring fait qu'il
 ne repaie rien.
 
+## L'aperçu du profil (page « Mon profil »)
+
+Le bouton « Aperçu » de la page profil note les articles de **la veille** — déjà lus compris — avec
+le profil **en cours d'édition**, non enregistré, et montre ceux qui passeraient le seuil. C'est
+`POST /api/v1/profils/{username}/apercu`, servi par l'API (`rssresume/apercu.py`, `ServiceApercu`) :
+le site poste la saisie du formulaire, validée par `profil_depuis_dict` comme un enregistrement
+(422 avec le champ refusé).
+
+La journée scorée est celle que le scheduler digérerait maintenant : `RSSRESUME_TIMEZONE` et
+`RSSRESUME_SCHEDULE_DAYS_BACK` décident, comme pour le passage du matin. Les catégories traitées
+sont celles servies à la saisie (`categories_servies` appliquées au profil soumis), hors les
+catégories déterministes CERT-FR. Chaque catégorie rend ses retenus triés par score décroissant
+(`SelectionRule.appliquer`, donc seuil appliqué et repli compris), les articles notés exactement
+seuil appliqué − 1 (« juste sous le seuil »), le seuil de la catégorie et le seuil réellement
+appliqué.
+
+**Lecture seule.** Aucun tag FreshRSS n'est posé, rien n'est marqué comme lu : le cache de
+scoring est consulté sous l'empreinte du profil soumis, jamais écrit. Un article noté sous une
+autre empreinte est renoté pour l'occasion et cette note n'est enregistrée nulle part.
+
+**Coût.** Un aperçu est un scoring complet, facturé : il est limité par profil et par jour
+(`RSSRESUME_APERCU_LIMITE_JOUR`, défaut 5 — la réservation du créneau compte dans la table
+`apercus` de la base, atomiquement, et le 6ᵉ est refusé 429), et son coût (appels, tokens, modèle,
+articles lus, retenus) est journalisé dans cette même table par `terminer_apercu`, à part : le
+journal de l'aperçu passe par `runlog.capture()`, un journal actif qui n'écrit aucun fichier de
+journée. Sans fournisseur de scoring configuré, la route répond 409.
+
 ## Les deux modes audio
 
 ```bash

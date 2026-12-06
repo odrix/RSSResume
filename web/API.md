@@ -21,7 +21,7 @@ module, [`src/lib/server/api-resume.ts`](src/lib/server/api-resume.ts), et simul
 - **Username** : `^[a-z0-9][a-z0-9_-]{1,31}$`. C'est l'identifiant du profil, et le même
   que celui du compte sur le site. Il apparaît encodé (`encodeURIComponent`) dans les chemins.
 - **Erreurs** : corps `{"erreur": "message lisible"}`, statuts `400`, `401`, `404`, `409`,
-  `422`. Le message d'un `422` est **affiché tel quel** à la personne dans « Mon profil » :
+  `422`, `429`. Le message d'un `422` est **affiché tel quel** à la personne dans « Mon profil » :
   il doit être en français et dire quel champ est en cause (`email : adresse invalide (x)`).
   Quand le refus tient à une clé du profil, le corps la nomme aussi :
   `{"erreur": "…", "champ": "categories"}`, `profil`, `stack`, `email`, `prenom`, `securite`,
@@ -251,6 +251,50 @@ Tous »). Corps `{"envoyer": bool}`.
 
 - `202` → `{"jour": "2026-12-06", "envoyer": true, "tous": true}`
 - `404` → date mal formée ; `409` → un re-digest déjà en cours ; `422` → corps mal formé
+
+### `POST /api/v1/profils/{username}/apercu`
+
+L'aperçu de la veille avec la **saisie en cours, non enregistrée** (bouton « Aperçu » de
+« Mon profil »). Corps : celui d'un `PUT` de profil (`corpsProfil`, mêmes clés). La veille
+est notée — articles lus compris — avec ce profil, par catégorie servie, hors catégories
+déterministes CERT-FR. **Lecture seule** : aucun tag posé, rien marqué comme lu, aucune note
+enregistrée dans le cache. Un scoring complet, facturé et limité par profil et par jour
+(`RSSRESUME_APERCU_LIMITE_JOUR`, défaut 5) ; son coût est journalisé à part, dans la table
+`apercus` de la base, jamais dans un journal de journée.
+
+- `200` → l'aperçu :
+
+```json
+{
+  "username": "moi",
+  "jour": "2026-12-06",
+  "articles_lus": 7,
+  "retenus": 3,
+  "rang_jour": 2,
+  "limite_jour": 5,
+  "categories": [
+    {
+      "categorie": "Cybersécurité",
+      "seuil": 7,
+      "seuil_applique": 7,
+      "repliee": false,
+      "articles_lus": 4,
+      "articles": [
+        {"titre": "…", "source": "CERT-FR", "url": "…", "score": 9, "thematique": "cyber", "angle": "…"}
+      ],
+      "juste_sous_le_seuil": []
+    }
+  ]
+}
+```
+
+`articles` : les retenus, **triés par score décroissant**. `juste_sous_le_seuil` : les
+articles notés exactement `seuil_applique - 1`. `repliee` : le seuil a été abaissé faute
+d'assez de retenus. `jour` : la date de la veille scorée (`RSSRESUME_TIMEZONE` +
+`RSSRESUME_SCHEDULE_DAYS_BACK`).
+
+- `404` → profil inconnu ; `422` → saisie refusée, avec `champ` ; `429` → limite d'aperçus
+  du jour atteinte pour ce profil ; `409` → aucun fournisseur de scoring configuré
 
 ### `GET /api/v1/passage`
 

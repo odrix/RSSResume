@@ -908,6 +908,7 @@ document la nomme en plus : `{"erreur": "…", "champ": "securite"}`.
 | `POST /api/v1/profils` | corps `{"username","profil","stack","email","prenom","securite"}` → 201 profil complet, id généré ; 409 nom pris ; 422 invalide |
 | `GET /api/v1/profils/{username}` | `{"id","username","profil","stack","email","prenom","securite","modifie_le"}` ; 404 |
 | `PUT /api/v1/profils/{username}` | corps `{"profil","stack","email","prenom","securite"}` → 200 ; 404 ; 422 (id et nom ne changent pas) |
+| `POST /api/v1/profils/{username}/apercu` | corps = la saisie du PUT, non enregistrée → 200 l'aperçu de la veille scorée avec ce profil (catégories, retenus triés par score, seuil appliqué, « juste sous le seuil », rang et limite du jour) ; 404 ; 422 avec `champ` ; 429 limite d'aperçus du jour atteinte ; 409 pas de fournisseur de scoring. Lecture seule : aucun tag posé, rien marqué comme lu, le coût est journalisé dans la table `apercus` |
 | `DELETE /api/v1/profils/{username}` | 204 ; 404, les journées restent sur le disque |
 | `GET /api/v1/profils/{username}/journees` | `[{"date","audios":[{"nom","taille"}]}]`, la plus récente d'abord ; avec `?decalage=N&limite=M` (entiers, `decalage ≥ 0`, `limite ≥ 1`, `400` sinon) : `{"journees": […], "total": N}`, un lot de la liste triée |
 | `GET /api/v1/profils/{username}/journees/{date}/audios/{nom}` | l'audio (`audio/mpeg` ou `audio/wav`), 200 ou 206 avec `Range`, 416 hors du fichier |
@@ -955,6 +956,7 @@ Un module par thème technique, dans [rssresume/](rssresume/) :
 | `api/sorties.py` | les journées et les audios d'un profil, lus sur le disque sans en sortir |
 | `api/importation.py` | migration d'un dossier de profils JSON vers la base |
 | `digest.py` | orchestration du digest quotidien |
+| `apercu.py` | l'aperçu du profil : la veille notée avec la saisie en cours, en lecture seule |
 | `summaries.py` | résumé d'une catégorie : celui du fournisseur, ou le repli extractif |
 | `montage.py` | le texte d'un seul audio pour la journée, en mode `global` |
 | `audio.py` | synthèse vocale (fournisseur configuré, ou `espeak`), découpée si le texte dépasse |

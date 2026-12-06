@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GABARITS_DEMO, mp3Silencieux } from '../../../mock/faux-api.js';
 import { ClientApiResume, ErreurApi } from './api-resume.js';
 import { JETON, monter } from './outils-test.js';
@@ -365,5 +365,43 @@ describe('ClientApiResume', () => {
 		expect(await vote.json()).toEqual({ jeton: 'v1.id.2026-11-22.sig', avis: 'utile', commentaire: 'Bien.' });
 		expect(await voteSite.json()).toEqual({ avis: 'pas_utile', commentaire: '' });
 		for (const requete of fausseApi.requetes) expect(requete.url).not.toContain('sig');
+	});
+
+	it('poste l’aperçu vers /apercu avec le corps du profil, et un délai relevé', async () => {
+		const { api, fausseApi } = monter();
+		await api.creerProfil('moi', SAISIE);
+		fausseApi.requetes.length = 0;
+
+		const delai = vi.spyOn(AbortSignal, 'timeout');
+		const apercu = await api.apercu('moi', { ...SAISIE, profil: 'Brouillon en cours' });
+		expect(delai).toHaveBeenCalledWith(120_000);
+		delai.mockRestore();
+
+		const appel = fausseApi.requetes.find((r) => r.url.endsWith('/apercu'));
+		expect(appel?.method).toBe('POST');
+		expect(appel?.url).toBe('http://api.test/api/v1/profils/moi/apercu');
+		expect(appel?.headers.get('authorization')).toBe(`Bearer ${JETON}`);
+		// Même corps qu'un PUT de profil : la saisie en cours, sans id ni modifie_le.
+		expect(await appel?.json()).toEqual({ ...SAISIE, profil: 'Brouillon en cours' });
+		expect(fausseApi.apercus).toEqual([{ username: 'moi', corps: { ...SAISIE, profil: 'Brouillon en cours' } }]);
+
+		expect(apercu.username).toBe('moi');
+		expect(apercu.retenus).toBe(3);
+		expect(apercu.rang_jour).toBe(1);
+		expect(apercu.limite_jour).toBe(5);
+		expect(apercu.categories.map((c) => c.categorie)).toEqual(['Cybersécurité', 'Tech generaliste']);
+		// Retenus triés par score décroissant, seuil appliqué et repli.
+		expect(apercu.categories[0].articles.map((a) => a.score)).toEqual([9, 8]);
+		expect(apercu.categories[1].repliee).toBe(true);
+		expect(apercu.categories[1].seuil_applique).toBe(5);
+		expect(apercu.categories[0].juste_sous_le_seuil.map((a) => a.score)).toEqual([6]);
+	});
+
+	it('l’aperçu refusé rend une ErreurApi avec le statut de l’API (404, 422 avec champ)', async () => {
+		const { api } = monter();
+		expect((await erreurDe(api.apercu('inconnu', SAISIE))).statut).toBe(404);
+		await api.creerProfil('moi', SAISIE);
+		const invalide = await erreurDe(api.apercu('moi', { ...SAISIE, profil: '  ' }));
+		expect([invalide.statut, invalide.champ]).toEqual([422, 'profil']);
 	});
 });

@@ -18,9 +18,11 @@ from rssresume.annuaire_sqlite import (
     AnnuaireSqlite,
     CatalogueIllisible,
     Fiche,
+    LimiteApercuAtteinte,
     ProfilDejaPris,
     ProfilInconnu,
 )
+from rssresume.apercu import ServiceApercu
 from rssresume.api.sorties import Sorties, date_valide
 from rssresume.desabonnement import Demande, Desabonnement, JetonInvalide
 from rssresume.profil import CLE_DESACTIVE, ChampInvalide, username_valide, valider_username
@@ -95,6 +97,7 @@ class Route:
         desabonnement: Desabonnement | None = None,
         lien_retour: LienRetour | None = None,
         redigesteur: Redigesteur | None = None,
+        apercu: ServiceApercu | None = None,
     ):
         self.annuaire = annuaire
         self.sorties = sorties
@@ -103,6 +106,7 @@ class Route:
         self.desabonnement = desabonnement
         self.lien_retour = lien_retour
         self.redigesteur = redigesteur
+        self.apercu = apercu
 
     def parametres(self, chemin: str) -> list[str] | None:
         """Les segments variables décodés, si `chemin` est de cette forme ; sinon `None`."""
@@ -424,6 +428,33 @@ def _pagination(query: dict[str, list[str]]) -> tuple[int, int | None]:
     return decalage, limite
 
 
+class RouteApercu(Route):
+    """`/api/v1/profils/{username}/apercu` : ce que la veille aurait retenu avec cette saisie.
+
+    Le corps est celui d'un PUT de profil, la saisie en cours non enregistrée. L'aperçu
+    est un scoring complet de la veille, facturé et limité par jour : lecture seule,
+    aucun tag posé, rien marqué comme lu.
+    """
+
+    motif = re.compile(re.escape(PREFIXE) + r"/profils/([^/]+)/apercu")
+    methodes = ("POST",)
+
+    def post(self, requete, username):
+        self.fiche(username)
+        if self.apercu is None or self.apercu.scorer is None:
+            raise ErreurApi(409, "Aucun fournisseur de scoring n'est configuré, l'aperçu est indisponible.")
+        saisie = requete.corps_json()
+        if not isinstance(saisie, dict):
+            raise ErreurApi(422, "Un profil est un objet JSON.")
+        try:
+            resultat = self.apercu.apercu(username, saisie)
+        except LimiteApercuAtteinte as exc:
+            raise ErreurApi(429, str(exc)) from exc
+        except ValueError as exc:
+            raise ErreurApi.refus(exc) from exc
+        requete.repondre_json(200, resultat)
+
+
 class RouteJournees(Route):
     """`/api/v1/profils/{username}/journees` : les journées produites, la plus récente d'abord.
 
@@ -702,6 +733,7 @@ ROUTES = (
     RouteRetours,
     RouteProfils,
     RouteProfil,
+    RouteApercu,
     RouteJournees,
     RouteJournee,
     RouteRedigest,

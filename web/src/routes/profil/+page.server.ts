@@ -6,6 +6,7 @@ import {
 	gabaritOfficiel,
 	lireFormulaireProfil,
 	saisieAReafficher,
+	type Apercu,
 	type CategoriesProposees,
 	type Gabarit,
 	type Profil,
@@ -107,6 +108,29 @@ export const actions: Actions = {
 			// 422 : la validation de l'API, affichée sous le champ qu'elle nomme, la saisie conservée.
 			const invalide = erreur.statut === 422;
 			return refusee(invalide ? 422 : 502, erreur.message, invalide ? erreur.champ : null);
+		}
+	},
+
+	/** « Aperçu » : ce que la veille aurait retenu avec la saisie en cours, non enregistrée.
+	 * Le résultat rend avec la saisie (`{ saisie, apercu }`) : les champs gardent ce qui a
+	 * été tapé, sans JavaScript compris. Rien n'est enregistré dans le profil. */
+	apercu: async ({ locals, request, url }) => {
+		const utilisateur = exigerConnexion(locals.utilisateur, url);
+		const donnees = await request.formData();
+		const saisie = lireFormulaireProfil(donnees);
+		const refusee = (statut: number, message: string, champ: string | null) =>
+			fail(statut, { message, saisie: saisieAReafficher(saisie, donnees), champ });
+		const refus = erreurSaisieProfil(saisie);
+		if (refus) return refusee(422, refus.message, refus.champ);
+		try {
+			const apercu: Apercu = await contexte().api.apercu(utilisateur.username, saisie);
+			return { saisie: saisieAReafficher(saisie, donnees), apercu };
+		} catch (erreur) {
+			if (!(erreur instanceof ErreurApi)) throw erreur;
+			// 422 : la saisie refusée par l'API, sous le champ qu'elle nomme ; 429 : la limite
+			// du jour atteinte, en tête de page ; le reste est une panne du service.
+			const statut = erreur.statut === 422 ? 422 : erreur.statut === 429 ? 429 : 502;
+			return refusee(statut, erreur.message, erreur.statut === 422 ? erreur.champ : null);
 		}
 	}
 };

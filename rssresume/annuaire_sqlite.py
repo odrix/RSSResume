@@ -123,6 +123,27 @@ CREATE TABLE IF NOT EXISTS journees_lues (
 """
 
 
+#: Les aperçus du profil demandés depuis la page « Mon profil » : un par clic sur
+#: « Aperçu », limité par profil et par jour. La réservation insère la ligne (le créneau
+#: est pris même si le scoring échoue ensuite), la fin renseigne ce qu'il a coûté.
+#: Pas de clé étrangère vers `profils` : un aperçu d'un profil supprimé a été payé,
+#: il reste lisible, comme les retours.
+_SCHEMA_APERCUS = """
+CREATE TABLE IF NOT EXISTS apercus (
+    username      TEXT NOT NULL,
+    jour          TEXT NOT NULL,
+    heure         TEXT NOT NULL,
+    cout          REAL,
+    appels        INTEGER,
+    tokens_entree INTEGER,
+    tokens_sortie INTEGER,
+    modele        TEXT,
+    articles_lus INTEGER,
+    retenus       INTEGER
+)
+"""
+
+
 def _maintenant() -> str:
     """L'horodatage des écritures, en UTC : la base est partagée, le fuseau ne l'est pas."""
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -138,6 +159,23 @@ class ProfilInconnu(ValueError):
 
 class ProfilDejaPris(ValueError):
     """Le nom ou l'identifiant est déjà celui d'un autre profil."""
+
+
+class LimiteApercuAtteinte(ValueError):
+    """Le profil a déjà eu sa limite d'aperçus pour ce jour.
+
+    `ValueError` pour que la route en fasse un 429 ; une classe à part pour que le
+    message dise la limite, pas seulement « refusé ».
+    """
+
+    def __init__(self, username: str, jour: str, limite: int):
+        super().__init__(
+            f"Limite d'aperçus atteinte pour « {username} » le {jour} "
+            f"({limite} par jour)."
+        )
+        self.username = username
+        self.jour = jour
+        self.limite = limite
 
 
 class CatalogueIllisible(ValueError):
@@ -354,6 +392,7 @@ class AnnuaireSqlite(Annuaire):
             connexion.execute(_SCHEMA_CATEGORIES)
             connexion.execute(_SCHEMA_RETOURS)
             connexion.executescript(_SCHEMA_USAGE)
+            connexion.execute(_SCHEMA_APERCUS)
             yield connexion
         finally:
             connexion.close()
@@ -657,6 +696,65 @@ class AnnuaireSqlite(Annuaire):
             {"username": username, "consultations": consultations, "ecoutes": ecoutes, "retours": retours}
             for username, consultations, ecoutes, retours in lignes
         ]
+
+    # --- Les aperçus du profil -------------------------------------------------------
+
+    def reserver_apercu(self, username: str, jour: str, limite: int) -> tuple[int, str]:
+        """Réserve un créneau d'aperçu pour (`username`, `jour`) ; rend (rang, heure).
+
+        Le rang est le « Nᵉ aperçu aujourd'hui » dit à l'écran, l'heure identifie la
+        ligne pour `terminer_apercu`. Le comptage et l'insert tiennent dans la même
+        transaction, verrou pris d'emblée : deux clics simultanés ne peuvent pas
+        réserver le dernier créneau tous les deux. `LimiteApercuAtteinte` quand le jour
+        a déjà ses `limite` aperçus.
+        """
+        with self._ecriture() as connexion:
+            compte = connexion.execute(
+                "SELECT COUNT(*) FROM apercus WHERE username = ? AND jour = ?",
+                (username, jour),
+            ).fetchone()[0]
+            if compte >= limite:
+                raise LimiteApercuAtteinte(username, jour, limite)
+            heure = _maintenant()
+            connexion.execute(
+                "INSERT INTO apercus (username, jour, heure) VALUES (?, ?, ?)",
+                (username, jour, heure),
+            )
+        return compte + 1, heure
+
+    def terminer_apercu(
+        self,
+        username: str,
+        jour: str,
+        heure: str,
+        *,
+        cout: float | None,
+        appels: int,
+        tokens_entree: int,
+        tokens_sortie: int,
+        modele: str | None,
+        articles_lus: int,
+        retenus: int,
+    ) -> None:
+        """Renseigne le coût de l'aperçu réservé à `heure` : c'est la ligne qui le journalise."""
+        with self._ecriture() as connexion:
+            connexion.execute(
+                "UPDATE apercus SET cout = ?, appels = ?, tokens_entree = ?, tokens_sortie = ?, "
+                "modele = ?, articles_lus = ?, retenus = ? "
+                "WHERE username = ? AND jour = ? AND heure = ?",
+                (
+                    cout,
+                    appels,
+                    tokens_entree,
+                    tokens_sortie,
+                    modele,
+                    articles_lus,
+                    retenus,
+                    username,
+                    jour,
+                    heure,
+                ),
+            )
 
     # --- Le catalogue des catégories -------------------------------------------------
 

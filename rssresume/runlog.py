@@ -829,6 +829,25 @@ def category_scope(
         journal.write()
 
 
+@contextlib.contextmanager
+def capture() -> Iterator[Journal]:
+    """Un journal actif qui n'écrit aucun fichier : pour journaliser un coût à part.
+
+    L'aperçu du profil note la veille sans produire de journée : aucun `<categorie>.log.json`
+    ni `journee.json` ne doit sortir de ce scoring, son coût est enregistré ailleurs (la
+    table `apercus` de la base). Le journal est ici actif, pour que les appels partis du
+    fond d'un `LLMProvider` s'y rangent comme d'habitude, et relu en mémoire à la sortie.
+    """
+    global _actif
+    precedent = _actif
+    journal = Journal()
+    _actif = journal
+    try:
+        yield journal
+    finally:
+        _actif = precedent
+
+
 def record_chat(label: str, model: str, usage: dict | None) -> None:
     """Enregistre une complétion dans le journal actif, s'il y en a un."""
     if _actif is not None:
