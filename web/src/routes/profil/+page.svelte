@@ -12,6 +12,7 @@
 		type ProfilSaisi,
 		type Securite
 	} from '#lib/profil.js';
+	import { triNaturel } from '#lib/journee.js';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -145,24 +146,28 @@
 
 {#if form && 'apercu' in form && form.apercu}
 	{@const apercu = form.apercu}
+	{@const categoriesTriees = [...apercu.categories].sort((a, b) => triNaturel(a.categorie, b.categorie))}
 	<section class="apercu carte" aria-label="Aperçu de la veille avec la saisie en cours">
 		<h2>Aperçu de la veille du {apercu.jour}</h2>
-		<p>
-			{apercu.retenus} article(s) retenu(s) sur {apercu.articles_lus} lu(s) — aucun tag posé,
-			rien marqué comme lu. {ordinal(apercu.rang_jour)} aperçu aujourd'hui, limite
-			{apercu.limite_jour} par jour.
+		<p class="aide-apercu">
+			Pour chaque article un score est calculé selon votre profil et paramètres choisis.
+			Le score minimum pour être retenu est de 7. En cas de peu d'articles le score de repli est 5.
 		</p>
-		{#each apercu.categories as categorie (categorie.categorie)}
-			<details open={apercu.categories.length <= 2}>
+		<p>
+			{apercu.retenus} article(s) retenu(s) sur {apercu.articles_lus} lu(s).
+			{ordinal(apercu.rang_jour)} aperçu aujourd'hui, limite {apercu.limite_jour} par jour.
+		</p>
+		{#each categoriesTriees as categorie (categorie.categorie)}
+			<details open={categoriesTriees.length <= 2}>
 				<summary>
-					<strong>{categorie.categorie}</strong> — seuil appliqué {categorie.seuil_applique}{#if categorie.repliee}
+					<strong>{categorie.categorie}</strong> ({categorie.articles_lus} article(s) lu(s)) - seuil appliqué {categorie.seuil_applique}{#if categorie.repliee}
 						(repli){/if}
 				</summary>
 				{#if categorie.articles.length}
 					<ul>
 						{#each categorie.articles as article (article.url + article.titre)}
 							<li>
-								<strong>{article.titre}</strong> ({article.source}) — {article.score}/10
+								<strong>{article.titre}</strong> ({article.source}) - {article.score}/10
 								{#if article.angle}<p class="aide angle">{article.angle}</p>{/if}
 							</li>
 						{/each}
@@ -175,7 +180,7 @@
 						<summary>Juste sous le seuil ({categorie.juste_sous_le_seuil.length})</summary>
 						<ul>
 							{#each categorie.juste_sous_le_seuil as article (article.url + article.titre)}
-								<li><strong>{article.titre}</strong> ({article.source}) — {article.score}/10</li>
+								<li><strong>{article.titre}</strong> ({article.source}) - {article.score}/10</li>
 							{/each}
 						</ul>
 					</details>
@@ -387,10 +392,11 @@
 	     en base ne change pas, et le résultat s'affiche au-dessus de ce formulaire. -->
 	<div class="actions">
 		<button type="submit">Enregistrer</button>
+		<span class="espace-actions"></span>
 		<button type="submit" formaction="/profil?/apercu" class="secondaire">Aperçu</button>
 		<span class="aide-apercu">
-			L'aperçu note la veille avec la saisie en cours,<br />
-			sans rien enregistrer ni marquer comme lu.
+			L'aperçu vous montre les articles de la veille retenus<br />
+			pour faire votre résumé, selon votre profil.
 		</span>
 	</div>
 </form>
@@ -494,7 +500,14 @@
 	.actions {
 		display: flex;
 		align-items: center;
-		gap: 1.5rem;
+	}
+
+	.actions .espace-actions {
+		width: 4rem;
+	}
+
+	.actions .aide-apercu {
+		margin-left: 1rem;
 	}
 
 	.aide-apercu {

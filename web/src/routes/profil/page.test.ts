@@ -347,7 +347,8 @@ describe('bloc aperçu de la veille', () => {
 		expect(bloc).toBeGreaterThan(-1);
 		expect(bloc).toBeLessThan(html.indexOf('<form method="POST"'));
 		expect(html).toContain('3 article(s) retenu(s) sur 7 lu(s)');
-		expect(html).toContain('aucun tag posé, rien marqué comme lu');
+		expect(html).toContain('score minimum pour être retenu est de 7');
+		expect(html).toContain('score de repli est 5');
 		expect(html).toContain("2ᵉ aperçu aujourd'hui, limite 5 par jour");
 	});
 
