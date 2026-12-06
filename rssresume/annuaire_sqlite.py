@@ -124,10 +124,11 @@ CREATE TABLE IF NOT EXISTS journees_lues (
 
 
 #: Les aperçus du profil demandés depuis la page « Mon profil » : un par clic sur
-#: « Aperçu », limité par profil et par jour. La réservation insère la ligne (le créneau
-#: est pris même si le scoring échoue ensuite), la fin renseigne ce qu'il a coûté.
-#: Pas de clé étrangère vers `profils` : un aperçu d'un profil supprimé a été payé,
-#: il reste lisible, comme les retours.
+#: « Aperçu », limité par profil et par jour. La réservation insère la ligne, la fin
+#: renseigne ce qu'il a coûté ; si le scoring échoue entre les deux, la ligne est
+#: supprimée (`annuler_apercu`) : un aperçu qui échoue ne consomme pas la limite du
+#: jour. Pas de clé étrangère vers `profils` : un aperçu d'un profil supprimé a été
+#: payé, il reste lisible, comme les retours.
 _SCHEMA_APERCUS = """
 CREATE TABLE IF NOT EXISTS apercus (
     username      TEXT NOT NULL,
@@ -699,14 +700,16 @@ class AnnuaireSqlite(Annuaire):
 
     # --- Les aperçus du profil -------------------------------------------------------
 
-    def reserver_apercu(self, username: str, jour: str, limite: int) -> tuple[int, str]:
-        """Réserve un créneau d'aperçu pour (`username`, `jour`) ; rend (rang, heure).
+    def reserver_apercu(self, username: str, jour: str, limite: int) -> tuple[int, int]:
+        """Réserve un créneau d'aperçu pour (`username`, `jour`) ; rend (rang, ligne).
 
-        Le rang est le « Nᵉ aperçu aujourd'hui » dit à l'écran, l'heure identifie la
-        ligne pour `terminer_apercu`. Le comptage et l'insert tiennent dans la même
-        transaction, verrou pris d'emblée : deux clics simultanés ne peuvent pas
-        réserver le dernier créneau tous les deux. `LimiteApercuAtteinte` quand le jour
-        a déjà ses `limite` aperçus.
+        Le rang est le « Nᵉ aperçu aujourd'hui » dit à l'écran ; la ligne (le `rowid`
+        inséré) identifie la réservation pour `terminer_apercu` et `annuler_apercu` —
+        l'heure, horodatée à la seconde, ne l'identifierait pas : deux réservations
+        dans la même seconde auraient la même. Le comptage et l'insert tiennent dans
+        la même transaction, verrou pris d'emblée : deux clics simultanés ne peuvent
+        pas réserver le dernier créneau tous les deux. `LimiteApercuAtteinte` quand le
+        jour a déjà ses `limite` aperçus.
         """
         with self._ecriture() as connexion:
             compte = connexion.execute(
@@ -715,18 +718,17 @@ class AnnuaireSqlite(Annuaire):
             ).fetchone()[0]
             if compte >= limite:
                 raise LimiteApercuAtteinte(username, jour, limite)
-            heure = _maintenant()
-            connexion.execute(
+            curseur = connexion.execute(
                 "INSERT INTO apercus (username, jour, heure) VALUES (?, ?, ?)",
-                (username, jour, heure),
+                (username, jour, _maintenant()),
             )
-        return compte + 1, heure
+        return compte + 1, curseur.lastrowid
 
     def terminer_apercu(
         self,
         username: str,
         jour: str,
-        heure: str,
+        ligne: int,
         *,
         cout: float | None,
         appels: int,
@@ -736,12 +738,12 @@ class AnnuaireSqlite(Annuaire):
         articles_lus: int,
         retenus: int,
     ) -> None:
-        """Renseigne le coût de l'aperçu réservé à `heure` : c'est la ligne qui le journalise."""
+        """Renseigne le coût de la réservation `ligne` : c'est la ligne qui le journalise."""
         with self._ecriture() as connexion:
             connexion.execute(
                 "UPDATE apercus SET cout = ?, appels = ?, tokens_entree = ?, tokens_sortie = ?, "
                 "modele = ?, articles_lus = ?, retenus = ? "
-                "WHERE username = ? AND jour = ? AND heure = ?",
+                "WHERE username = ? AND jour = ? AND rowid = ?",
                 (
                     cout,
                     appels,
@@ -752,8 +754,22 @@ class AnnuaireSqlite(Annuaire):
                     retenus,
                     username,
                     jour,
-                    heure,
+                    ligne,
                 ),
+            )
+
+    def annuler_apercu(self, username: str, jour: str, ligne: int) -> None:
+        """Supprime la réservation `ligne` : l'aperçu a échoué, son créneau est libéré.
+
+        Appelé quand le scoring échoue après la réservation : sans cela, la ligne
+        resterait et compterait dans la limite du jour alors que la personne n'a
+        rien obtenu. Le comptage de `reserver_apercu` ne voit plus la ligne, et le
+        rang des aperçus réussis du jour reste continu.
+        """
+        with self._ecriture() as connexion:
+            connexion.execute(
+                "DELETE FROM apercus WHERE username = ? AND jour = ? AND rowid = ?",
+                (username, jour, ligne),
             )
 
     # --- Le catalogue des catégories -------------------------------------------------

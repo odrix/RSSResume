@@ -617,7 +617,9 @@ autre empreinte est renoté pour l'occasion et cette note n'est enregistrée nul
 `apercus` de la base, atomiquement, et le 6ᵉ est refusé 429), et son coût (appels, tokens, modèle,
 articles lus, retenus) est journalisé dans cette même table par `terminer_apercu`, à part : le
 journal de l'aperçu passe par `runlog.capture()`, un journal actif qui n'écrit aucun fichier de
-journée. Sans fournisseur de scoring configuré, la route répond 409.
+journée. Si le scoring échoue après la réservation, la ligne est supprimée (`annuler_apercu`) et
+le créneau est libéré : un aperçu qui échoue ne compte pas dans la limite du jour. Sans
+fournisseur de scoring configuré, la route répond 409 avant toute réservation.
 
 ## Les deux modes audio
 

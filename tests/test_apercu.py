@@ -1,8 +1,9 @@
 """L'aperçu du profil : la veille notée avec la saisie en cours, en lecture seule.
 
 Ce que ces tests protègent : aucun tag posé ni rien marqué comme lu, la limite par
-profil et par jour, le coût journalisé à part (table `apercus`, aucun journal de
-journée), le profil soumis bien passé au noteur, et le contrat de la route API.
+profil et par jour (un aperçu qui échoue ne la consomme pas), le coût journalisé à
+part (table `apercus`, aucun journal de journée), le profil soumis bien passé au
+noteur, et le contrat de la route API.
 """
 
 import dataclasses
@@ -168,6 +169,65 @@ class ServiceApercuTests(unittest.TestCase):
         with self.assertRaises(LimiteApercuAtteinte):
             self.service.apercu("moi", SAISIE)
 
+    def _compte_apercus(self):
+        connexion = sqlite3.connect(self.tmpdir / "profils.sqlite3")
+        try:
+            return connexion.execute(
+                "SELECT COUNT(*) FROM apercus WHERE username = 'moi'"
+            ).fetchone()[0]
+        finally:
+            connexion.close()
+
+    def test_echec_du_noteur_ne_consomme_pas_de_creneau(self):
+        """Un aperçu qui lève après la réservation libère son créneau.
+
+        La ligne de la table `apercus` est supprimée : la limite du jour permet
+        toujours 5 aperçus réussis après des échecs, et le rang rendu à l'écran
+        ne compte que les aperçus réussis.
+        """
+        etat = {"panne": True}
+
+        def panne_puis_rend(articles, profil=None, axes=None):
+            if etat["panne"]:
+                raise RuntimeError("panne du noteur")
+            return notes_de({"item-1": 9, "item-2": 8, "item-3": 6, "item-4": 4, "news-1": 5})
+
+        scorer = FakeScorer(side_effect=panne_puis_rend)
+        service = ServiceApercu(
+            self.config, self.annuaire, scorer, 5, freshrss=self.freshrss, cache_scoring=self.cache
+        )
+
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                service.apercu("moi", SAISIE)
+        # Les deux lignes de réservation ont été supprimées.
+        self.assertEqual(0, self._compte_apercus())
+
+        etat["panne"] = False
+        # Toujours 5 aperçus réussis possibles, de rang 1 à 5.
+        for rang in range(1, 6):
+            resultat = service.apercu("moi", SAISIE)
+            self.assertEqual(rang, resultat["rang_jour"])
+        self.assertEqual(5, self._compte_apercus())
+        with self.assertRaises(LimiteApercuAtteinte):
+            service.apercu("moi", SAISIE)
+
+    def test_echec_de_freshrss_ne_consomme_pas_de_creneau(self):
+        def panne(categorie, jour):
+            raise OSError("FreshRSS indisponible")
+
+        self.freshrss.fetch_daily_articles = panne
+        with self.assertRaises(OSError):
+            self.service.apercu("moi", SAISIE)
+        self.assertEqual(0, self._compte_apercus())
+
+        # Le créneau est libéré : l'aperçu suivant réussit, de rang 1.
+        articles = self.articles
+        self.freshrss.fetch_daily_articles = lambda categorie, jour: articles[categorie]
+        resultat = self.service.apercu("moi", SAISIE)
+        self.assertEqual(1, resultat["rang_jour"])
+        self.assertEqual(1, self._compte_apercus())
+
     def test_saisie_refusee_avec_son_champ(self):
         with self.assertRaises(ChampInvalide) as contexte:
             self.service.apercu("moi", {**SAISIE, "profil": "   "})
@@ -325,6 +385,21 @@ class ApercuApiTests(ServeurTestCase):
         # Sans service du tout, pareil.
         self.serveur.application = ApplicationApi(JETON, self.annuaire, Sorties(self.sortie))
         self.assertEqual(409, self.json("POST", "/api/v1/profils/moi/apercu", SAISIE)[0])
+
+    def test_409_sans_fournisseur_ne_reserve_pas_de_creneau(self):
+        # La route refuse avant d'appeler le service : aucune ligne dans la table,
+        # la limite du jour n'est pas consommée.
+        self._monter_apercu(5, scorer=None)
+        self.assertEqual(409, self.json("POST", "/api/v1/profils/moi/apercu", SAISIE)[0])
+
+        connexion = sqlite3.connect(self.tmpdir / "profils.sqlite3")
+        try:
+            compte = connexion.execute(
+                "SELECT COUNT(*) FROM apercus WHERE username = 'moi'"
+            ).fetchone()[0]
+        finally:
+            connexion.close()
+        self.assertEqual(0, compte)
 
     def test_405_en_get(self):
         self.assertEqual(405, self.appel("GET", "/api/v1/profils/moi/apercu")[0])

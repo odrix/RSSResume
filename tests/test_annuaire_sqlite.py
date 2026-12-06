@@ -15,10 +15,16 @@ import os
 import pathlib
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
-from rssresume.annuaire_sqlite import AnnuaireSqlite, ProfilDejaPris, ProfilInconnu
+from rssresume.annuaire_sqlite import (
+    AnnuaireSqlite,
+    LimiteApercuAtteinte,
+    ProfilDejaPris,
+    ProfilInconnu,
+)
 from rssresume.api import __main__ as api_main
 from rssresume.api.importation import Importateur
 from rssresume.categories import Catalogue
@@ -434,6 +440,60 @@ class RetoursTests(Base):
         annuaire.enregistrer_retour(self._retour())
 
         self.assertEqual(Avis.UTILE, annuaire.retour(self.fiche.id, self.JOUR).avis)
+
+
+class ApercuAnnuaireTests(Base):
+    """La réservation d'un aperçu et sa libération : un aperçu qui échoue ne compte pas."""
+
+    JOUR = datetime.date(2026, 11, 22)
+
+    def _compte(self, username="bea"):
+        with self.annuaire._connexion() as connexion:
+            return connexion.execute(
+                "SELECT COUNT(*) FROM apercus WHERE username = ? AND jour = ?",
+                (username, self.JOUR.isoformat()),
+            ).fetchone()[0]
+
+    def test_annuler_apercu_libere_le_creneau(self):
+        rang, ligne = self.annuaire.reserver_apercu("bea", self.JOUR.isoformat(), 2)
+        self.assertEqual(1, rang)
+        self.assertEqual(1, self._compte())
+
+        self.annuaire.annuler_apercu("bea", self.JOUR.isoformat(), ligne)
+        self.assertEqual(0, self._compte())
+
+        # Le créneau est de nouveau disponible, de rang 1 : le rang des aperçus
+        # réussis du jour reste continu.
+        rang, _ = self.annuaire.reserver_apercu("bea", self.JOUR.isoformat(), 2)
+        self.assertEqual(1, rang)
+
+    def test_annuler_apercu_sans_ligne_ne_fait_rien(self):
+        self.annuaire.annuler_apercu("bea", self.JOUR.isoformat(), 999)
+        self.assertEqual(0, self._compte())
+
+    def test_un_creneau_libere_rouvre_la_limite(self):
+        reservations = [self.annuaire.reserver_apercu("bea", self.JOUR.isoformat(), 2) for _ in range(2)]
+        with self.assertRaises(LimiteApercuAtteinte):
+            self.annuaire.reserver_apercu("bea", self.JOUR.isoformat(), 2)
+
+        self.annuaire.annuler_apercu("bea", self.JOUR.isoformat(), reservations[0][1])
+        rang, _ = self.annuaire.reserver_apercu("bea", self.JOUR.isoformat(), 2)
+        self.assertEqual(2, rang)
+
+    def test_reservations_et_annulations_concurrentes_ne_laissent_rien(self):
+        def boucle():
+            for _ in range(10):
+                _, ligne = self.annuaire.reserver_apercu("bea", self.JOUR.isoformat(), 50)
+                self.annuaire.annuler_apercu("bea", self.JOUR.isoformat(), ligne)
+
+        fils = [threading.Thread(target=boucle) for _ in range(4)]
+        for fil in fils:
+            fil.start()
+        for fil in fils:
+            fil.join(timeout=30)
+            self.assertFalse(fil.is_alive())
+
+        self.assertEqual(0, self._compte())
 
 
 class DepuisEnvTests(Base):

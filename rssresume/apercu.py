@@ -4,7 +4,9 @@ Le bouton « Aperçu » de la page profil note les articles de la veille — dé
 compris — avec le profil **soumis**, non enregistré, et montre ceux qui passeraient
 le seuil. C'est un scoring complet, facturé : il est limité par profil et par jour
 (`RSSRESUME_APERCU_LIMITE_JOUR`), et son coût est journalisé à part, dans la table
-`apercus` de la base, jamais dans un journal de journée.
+`apercus` de la base, jamais dans un journal de journée. Un aperçu qui échoue en
+cours de route (noteur, FreshRSS…) libère son créneau : il ne compte pas dans la
+limite du jour.
 
 **Lecture seule.** Aucun tag n'est posé dans FreshRSS, rien n'est marqué comme lu :
 le cache de scoring est consulté sous l'empreinte du profil soumis, jamais écrit.
@@ -58,7 +60,9 @@ class ServiceApercu:
 
     def apercu(self, username: str, saisie: object) -> dict:
         """L'aperçu de la veille pour `username` avec cette saisie. `ValueError` si la
-        saisie est refusée, `LimiteApercuAtteinte` si le jour a déjà ses aperçus."""
+        saisie est refusée, `LimiteApercuAtteinte` si le jour a déjà ses aperçus. Si le
+        scoring échoue après la réservation, le créneau est libéré (`annuler_apercu`)
+        et l'exception repart telle quelle."""
         fiche = self._annuaire.fiche(username)
         catalogue = self._annuaire.catalogue()
         # Les catégories déjà suivies passent sans revérification, comme à
@@ -72,51 +76,63 @@ class ServiceApercu:
         profil = profil_depuis_dict(saisie, username, catalogue, username, acquises)
 
         jour = self._jour_score()
-        rang, heure = self._annuaire.reserver_apercu(username, jour.isoformat(), self._limite_jour)
+        rang, ligne = self._annuaire.reserver_apercu(username, jour.isoformat(), self._limite_jour)
         console.log(
             f"Aperçu de « {username} » pour la veille du {jour.isoformat()} "
             f"({rang}ᵉ du jour, limite {self._limite_jour})"
         )
 
-        # `Lecteur` exige un identifiant valide : celui du profil stocké, que la
-        # saisie non enregistrée ne porte pas.
-        profil.id = fiche.id
-        config = self._config.pour(Lecteur(username, profil))
+        try:
+            # `Lecteur` exige un identifiant valide : celui du profil stocké, que la
+            # saisie non enregistrée ne porte pas.
+            profil.id = fiche.id
+            config = self._config.pour(Lecteur(username, profil))
 
-        client = self._freshrss or FreshRSSClient(self._config, include_read=True)
-        cache = self._cache_scoring or CacheScoringSqlite(self._annuaire.chemin)
-        empreinte = (
-            self.scorer.scoring_fingerprint(profil.texte, profil.axes) if self.scorer else None
-        )
+            client = self._freshrss or FreshRSSClient(self._config, include_read=True)
+            cache = self._cache_scoring or CacheScoringSqlite(self._annuaire.chemin)
+            empreinte = (
+                self.scorer.scoring_fingerprint(profil.texte, profil.axes) if self.scorer else None
+            )
 
-        # Un journal actif qui n'écrit rien : le coût de ce scoring est journalisé
-        # dans la table `apercus`, pas dans un `<categorie>.log.json` de journée.
-        with runlog.capture() as journal:
-            categories = [
-                categorie
-                for categorie in config.categories_servies(client.list_categories())
-                if not config.est_deterministe(categorie)
-            ]
-            blocs = [
-                self._apercu_categorie(client, cache, categorie, jour, config, profil.texte, profil.axes, empreinte)
-                for categorie in categories
-            ]
-        comptes = journal.cumul()
+            # Un journal actif qui n'écrit rien : le coût de ce scoring est journalisé
+            # dans la table `apercus`, pas dans un `<categorie>.log.json` de journée.
+            with runlog.capture() as journal:
+                categories = [
+                    categorie
+                    for categorie in config.categories_servies(client.list_categories())
+                    if not config.est_deterministe(categorie)
+                ]
+                blocs = [
+                    self._apercu_categorie(client, cache, categorie, jour, config, profil.texte, profil.axes, empreinte)
+                    for categorie in categories
+                ]
+            comptes = journal.cumul()
 
-        articles_lus = sum(bloc["articles_lus"] for bloc in blocs)
-        retenus = sum(len(bloc["articles"]) for bloc in blocs)
-        self._annuaire.terminer_apercu(
-            username,
-            jour.isoformat(),
-            heure,
-            cout=comptes.as_json()["total"],
-            appels=len(comptes.calls),
-            tokens_entree=sum(call.input_tokens for call in comptes.calls),
-            tokens_sortie=sum(call.output_tokens for call in comptes.calls),
-            modele=",".join(sorted({call.model for call in comptes.calls})) or None,
-            articles_lus=articles_lus,
-            retenus=retenus,
-        )
+            articles_lus = sum(bloc["articles_lus"] for bloc in blocs)
+            retenus = sum(len(bloc["articles"]) for bloc in blocs)
+            self._annuaire.terminer_apercu(
+                username,
+                jour.isoformat(),
+                ligne,
+                cout=comptes.as_json()["total"],
+                appels=len(comptes.calls),
+                tokens_entree=sum(call.input_tokens for call in comptes.calls),
+                tokens_sortie=sum(call.output_tokens for call in comptes.calls),
+                modele=",".join(sorted({call.model for call in comptes.calls})) or None,
+                articles_lus=articles_lus,
+                retenus=retenus,
+            )
+        except BaseException as exc:
+            # Un aperçu qui échoue après la réservation ne consomme pas le créneau :
+            # la ligne est supprimée, elle ne compte plus dans la limite du jour et
+            # le rang des aperçus réussis reste continu. L'échec est tracé sur la
+            # sortie d'erreur, comme tout échec d'exécution.
+            self._annuaire.annuler_apercu(username, jour.isoformat(), ligne)
+            console.error(
+                f"Aperçu de « {username} » pour la veille du {jour.isoformat()} échoué "
+                f"({exc.__class__.__name__} : {exc}) : le créneau du jour est libéré."
+            )
+            raise
 
         return {
             "username": username,
