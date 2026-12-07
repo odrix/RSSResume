@@ -369,6 +369,7 @@ class ScoringPipelineTests(PipelineHarness, unittest.TestCase):
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": articles}),
                 scorer=FakeScorer(notes),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=generator,
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -559,6 +560,7 @@ class NoScorerGroupingTests(unittest.TestCase):
             return DigestService(
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": articles}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -595,6 +597,7 @@ class NoSelectionMarkerTests(unittest.TestCase):
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": articles}),
                 scorer=FakeScorer(notes),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=summary_generator,
                 audio_generator=audio_generator,
                 email_sender=FakeEmailSender(),

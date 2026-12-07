@@ -44,7 +44,7 @@ from rssresume.retours import Avis, Retour
 from rssresume.summaries import SummaryGenerator
 from rssresume.tournee import Tournee
 from tests import test_multiprofil
-from tests.support import FakeAudioGenerator, FakeEmailSender, make_config
+from tests.support import FakeAudioGenerator, FakeCacheScoring, FakeEmailSender, make_config
 
 JOUR = test_multiprofil.JOUR
 
@@ -529,6 +529,7 @@ class TourneeSurBaseTests(Base):
             return DigestService(
                 config=config,
                 freshrss_client=freshrss.pour(config.username),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),

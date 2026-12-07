@@ -15,11 +15,13 @@ import datetime as dt
 import json
 import os
 import pathlib
+import sqlite3
 import tempfile
 import unittest
 import uuid
 from unittest import mock
 
+from rssresume.annuaire_sqlite import AnnuaireSqlite
 from rssresume.axes import Axes, AxesParDefaut
 from rssresume.categories import Catalogue, CategorieCatalogue
 from rssresume.digest import DigestService
@@ -29,18 +31,15 @@ from rssresume.profil import (
     CLE_ID,
     ENV_PROFIL,
     ENV_PROFIL_FILE,
+    ENV_PROFILES_DB,
     ENV_PROFILES_DIR,
     Annuaire,
-    AnnuaireDossier,
-    AnnuaireFichier,
     AnnuaireVide,
     FluxExclus,
     Lecteur,
     Profil,
     Securite,
-    charger_profil,
     id_valide,
-    lister_profils,
     nouvel_id,
     profil_depuis_dict,
     username_valide,
@@ -50,6 +49,7 @@ from rssresume.summaries import SummaryGenerator
 from rssresume.tournee import Tournee
 from tests.support import (
     FakeAudioGenerator,
+    FakeCacheScoring,
     FakeEmailSender,
     FakeFreshRSSClient,
     FakeScorer,
@@ -69,13 +69,6 @@ AXES_JURISTE = [
     {"slug": "fiscal", "libelle": "Fiscal", "description": "impôts et déclarations"},
     {"slug": "social", "libelle": "Social", "description": "droit du travail"},
 ]
-
-
-def ecrire(dossier, nom, document):
-    chemin = pathlib.Path(dossier) / nom
-    contenu = document if isinstance(document, str) else json.dumps(document, ensure_ascii=False)
-    chemin.write_text(contenu, encoding="utf-8")
-    return chemin
 
 
 def article(item_id, tags=()):
@@ -156,129 +149,58 @@ class IdentifiantTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             profil_depuis_dict({CLE_ID: ID_BEA.upper(), "profil": "B"})
 
-    def test_a_missing_id_is_generated_and_written_back_keeping_the_other_keys(self):
+    def test_a_missing_id_is_generated_once_and_kept_in_the_base(self):
+        """En base, l'identifiant est généré à la création et ne change plus."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            fichier = ecrire(tmpdir, "bea.json", {"profil": "Veille", "email": "b@example.com", "_note": "é"})
 
-            premier = charger_profil(pathlib.Path(tmpdir), "bea")
-            second = charger_profil(pathlib.Path(tmpdir), "bea")
+            annuaire = AnnuaireSqlite(pathlib.Path(tmpdir) / "profils.sqlite3")
+            premier = annuaire.creer("bea", {"profil": "Veille", "email": "b@example.com"})
+            second = annuaire.fiche("bea")
 
             self.assertTrue(id_valide(premier.id))
             self.assertEqual(premier.id, second.id)
-            texte = fichier.read_text(encoding="utf-8")
-            relu = json.loads(texte)
-            self.assertEqual(premier.id, relu[CLE_ID])
-            self.assertEqual({CLE_ID, "profil", "email", "_note"}, set(relu))
-            # Indenté, et lisible tel quel par qui édite le fichier à la main.
-            self.assertIn('\n  "profil": "Veille"', texte)
-            self.assertIn("é", texte)
-
-    def test_a_plain_text_document_cannot_carry_an_id(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ecrire(tmpdir, "bea.json", "Un profil en texte brut")
-
-            with self.assertRaises(ValueError) as leve:
-                charger_profil(pathlib.Path(tmpdir), "bea")
-            self.assertIn("JSON", str(leve.exception))
+            self.assertEqual("Veille", second.profil.texte)
 
     def test_duplicate_ids_are_refused_on_both_sides(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ecrire(tmpdir, "adrien.json", {CLE_ID: ID_BEA, "profil": "A"})
-            ecrire(tmpdir, "bea.json", {CLE_ID: ID_BEA, "profil": "B"})
-            ecrire(tmpdir, "carl.json", {"profil": "C"})
-            annuaire = AnnuaireDossier(pathlib.Path(tmpdir))
+        """Deux personnes au même `id` écriraient dans le même répertoire : aucune servie."""
 
-            for nom in ("adrien", "bea"):
-                with self.assertRaises(ValueError):
-                    annuaire.lecteur(nom)
-            self.assertTrue(id_valide(annuaire.lecteur("carl").id))
+        class AnnuaireJumeau(Annuaire):
+            def __init__(self, profils):
+                self._profils = profils
 
+            def usernames(self):
+                return sorted(self._profils)
 
-class AnnuaireDossierTests(unittest.TestCase):
-    def test_the_profiles_are_listed_sorted_and_other_files_ignored(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ecrire(tmpdir, "bea.json", {"profil": "B"})
-            ecrire(tmpdir, "adrien.json", {"profil": "A"})
-            ecrire(tmpdir, "README.md", "pas un profil")
+            def profil(self, username):
+                return self._profils[username]
 
-            self.assertEqual(["adrien", "bea"], lister_profils(pathlib.Path(tmpdir)))
-            self.assertEqual("B", charger_profil(pathlib.Path(tmpdir), "bea").texte)
+        annuaire = AnnuaireJumeau({
+            "adrien": Profil("A", identifiant=ID_BEA),
+            "bea": Profil("B", identifiant=ID_BEA),
+            "carl": Profil("C", identifiant=nouvel_id()),
+        })
 
-    def test_a_json_file_with_an_invalid_name_is_reported_and_skipped(self):
-        """Sauté : il ne coûte pas la journée des autres. Signalé une fois : sans un mot,
-        il ferait disparaître une personne de la tournée."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ecrire(tmpdir, "adrien.json", {"profil": "A"})
-            ecrire(tmpdir, "Jean Paul.json", {"profil": "J"})
-            annuaire = AnnuaireDossier(pathlib.Path(tmpdir))
-
-            with mock.patch("rssresume.profil.console.error") as erreur:
-                self.assertEqual(["adrien"], annuaire.usernames())
-                self.assertEqual(["adrien"], annuaire.usernames())
-
-            erreur.assert_called_once()
-            message = erreur.call_args.args[0]
-            self.assertIn("Jean Paul.json", message)
-            self.assertIn("minuscules", message)
-
-    def test_a_missing_directory_is_an_error(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        for nom in ("adrien", "bea"):
             with self.assertRaises(ValueError):
-                lister_profils(pathlib.Path(tmpdir) / "absent")
-
-    def test_an_empty_directory_serves_nobody(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            self.assertEqual([], lister_profils(pathlib.Path(tmpdir)))
-
-    def test_a_faulty_document_fails_only_its_own_reading(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ecrire(tmpdir, "adrien.json", {"profil": "A"})
-            ecrire(tmpdir, "bea.json", '{"profil": ')
-            annuaire = AnnuaireDossier(pathlib.Path(tmpdir))
-
-            self.assertEqual(["adrien", "bea"], annuaire.usernames())
-            self.assertEqual("A", annuaire.lecteur("adrien").profil.texte)
-            with self.assertRaises(ValueError):
-                annuaire.lecteur("bea")
-
-    def test_targeting_an_unknown_profile_raises(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ecrire(tmpdir, "adrien.json", {"profil": "A"})
-            annuaire = AnnuaireDossier(pathlib.Path(tmpdir))
-
-            self.assertEqual(["adrien"], annuaire.cibles("adrien"))
-            self.assertEqual(["adrien"], annuaire.cibles())
-            with self.assertRaises(ValueError):
-                annuaire.cibles("bea")
+                annuaire.lecteur(nom)
+        self.assertTrue(id_valide(annuaire.lecteur("carl").id))
 
 
 class DepuisEnvTests(unittest.TestCase):
-    def test_the_directory_variable_selects_the_directory(self):
+    """BL-102 : la base SQLite est la seule source de profils de la tournée.
+
+    `RSSRESUME_PROFILES_DIR`, `RSSRESUME_PROFILE_FILE` et `RSSRESUME_PROFILE` posées sans
+    la base sont refusées, avec la commande qui migre (`python -m rssresume.api importer`).
+    """
+
+    def test_the_database_variable_selects_the_database(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            with mock.patch.dict(os.environ, {ENV_PROFILES_DIR: tmpdir}, clear=True):
+            with mock.patch.dict(os.environ, {ENV_PROFILES_DB: str(pathlib.Path(tmpdir) / "p.sqlite3")}, clear=True):
                 annuaire = Annuaire.depuis_env()
-            self.assertIsInstance(annuaire, AnnuaireDossier)
-
-    def test_the_single_file_is_the_only_profile_named_after_it(self):
-        """Compatibilité : `input/adrien.json` sert `adrien`, sous `output/adrien/`."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fichier = ecrire(tmpdir, "adrien.json", {"profil": "A", "email": "a@example.com"})
-            with mock.patch.dict(os.environ, {ENV_PROFIL_FILE: str(fichier)}, clear=True):
-                annuaire = Annuaire.depuis_env()
-
-            self.assertIsInstance(annuaire, AnnuaireFichier)
-            self.assertEqual(["adrien"], annuaire.usernames())
-            self.assertEqual(("a@example.com",), annuaire.lecteur("adrien").profil.emails)
-
-    def test_a_single_file_whose_name_is_not_a_username_is_refused(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fichier = ecrire(tmpdir, "Mon Profil.json", {"profil": "A"})
-            with mock.patch.dict(os.environ, {ENV_PROFIL_FILE: str(fichier)}, clear=True):
-                with self.assertRaises(ValueError):
-                    Annuaire.depuis_env()
+            self.assertIsInstance(annuaire, AnnuaireSqlite)
 
     def test_nothing_declared_serves_nobody(self):
-        """Plus de profil générique servi par défaut : pas d'action, pas de résumé."""
+        """Rien de déclaré : `AnnuaireVide`, pour les seules commandes de relecture."""
         with mock.patch.dict(os.environ, {}, clear=True):
             annuaire = Annuaire.depuis_env()
 
@@ -288,24 +210,30 @@ class DepuisEnvTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             annuaire.cibles("adrien")
 
-    def test_an_inline_profile_is_refused_rather_than_ignored(self):
-        """Ignorée, elle ferait cesser le digest d'une installation sans un mot."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fichier = ecrire(tmpdir, "adrien.json", {"profil": "A"})
-            for env in ({ENV_PROFIL: "texte"}, {ENV_PROFIL: "texte", ENV_PROFIL_FILE: str(fichier)}):
-                with mock.patch.dict(os.environ, env, clear=True):
+    def test_the_legacy_sources_are_refused_with_the_import_command(self):
+        """Sans la base, le dossier et le document unique ne servent plus : le message
+        nomme la variable posée, la base, et la commande d'import."""
+        for legacy in (ENV_PROFILES_DIR, ENV_PROFIL_FILE, ENV_PROFIL):
+            with self.subTest(legacy=legacy):
+                with mock.patch.dict(os.environ, {legacy: "input/profils"}, clear=True):
                     with self.assertRaises(ValueError) as leve:
                         Annuaire.depuis_env()
-                self.assertIn(ENV_PROFIL, str(leve.exception))
+                message = str(leve.exception)
+                self.assertIn(legacy, message)
+                self.assertIn(ENV_PROFILES_DB, message)
+                self.assertIn("python -m rssresume.api importer", message)
 
-    def test_the_directory_and_a_single_profile_together_fail_at_launch(self):
-        for unique in (ENV_PROFIL_FILE, ENV_PROFIL):
-            with tempfile.TemporaryDirectory() as tmpdir:
-                env = {ENV_PROFILES_DIR: tmpdir, unique: "input/adrien.json"}
+    def test_the_database_excludes_the_legacy_sources(self):
+        """Base et variable legacy posées ensemble : l'état transitoire d'une migration
+        doit se voir au déploiement, pas servir l'un en ignorant l'autre."""
+        for legacy in (ENV_PROFILES_DIR, ENV_PROFIL_FILE, ENV_PROFIL):
+            with self.subTest(legacy=legacy):
+                env = {ENV_PROFILES_DB: "p.sqlite3", legacy: "x"}
                 with mock.patch.dict(os.environ, env, clear=True):
                     with self.assertRaises(ValueError) as leve:
                         Annuaire.depuis_env()
-                self.assertIn(unique, str(leve.exception))
+                self.assertIn(ENV_PROFILES_DB, str(leve.exception))
+                self.assertIn(legacy, str(leve.exception))
 
 
 class ConfigPourTests(unittest.TestCase):
@@ -465,28 +393,34 @@ def catalogue_public(*libelles):
     return Catalogue(CategorieCatalogue(libelle, f"Catégorie {libelle}", []) for libelle in libelles)
 
 
-class AnnuaireDossierCatalogue(AnnuaireDossier):
-    """Un dossier de profils muni d'un catalogue, que seule la base sait porter en vrai.
+def annuaire_base(tmpdir, documents, catalogue=None):
+    """Une base SQLite de profils : un document par nom, et un catalogue optionnel.
 
-    Sans lui, la tournée de plusieurs profils refuserait de démarrer : ces tests jugent la
-    tournée, pas l'absence de catalogue.
+    Un document qui n'est pas un dict est déposé tel quel dans la colonne `document`
+    (le cas d'une base modifiée à la main) : la lecture de ce profil échoue seule.
     """
-
-    def __init__(self, dossier, catalogue):
-        super().__init__(dossier)
-        self._catalogue = catalogue
-
-    def catalogue(self):
-        return self._catalogue
+    annuaire = AnnuaireSqlite(pathlib.Path(tmpdir) / "profils.sqlite3")
+    if catalogue is not None:
+        annuaire.remplacer_catalogue(catalogue)
+    for nom, document in documents.items():
+        if isinstance(document, dict):
+            annuaire.creer(nom, document)
+        else:
+            annuaire.creer(nom, {"profil": f"Profil de {nom}"})
+            connexion = sqlite3.connect(annuaire.chemin)
+            try:
+                connexion.execute(
+                    "UPDATE profils SET document = ? WHERE username = ?", (document, nom)
+                )
+                connexion.commit()
+            finally:
+                connexion.close()
+    return annuaire
 
 
 class TourneeTests(unittest.TestCase):
     def _annuaire(self, tmpdir, documents):
-        dossier = pathlib.Path(tmpdir) / "profils"
-        dossier.mkdir()
-        for nom, document in documents.items():
-            ecrire(dossier, f"{nom}.json", document)
-        return AnnuaireDossierCatalogue(dossier, catalogue_public("Tech", "News"))
+        return annuaire_base(tmpdir, documents, catalogue_public("Tech", "News"))
 
     def _tournee(self, tmpdir, documents, echoue=()):
         """Une tournée sur trois articles ; les profils de `echoue` lèvent à l'assemblage."""
@@ -508,6 +442,7 @@ class TourneeTests(unittest.TestCase):
             return Espion(
                 config=config,
                 freshrss_client=freshrss.pour(config.username),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -538,26 +473,22 @@ class TourneeTests(unittest.TestCase):
             tournee.run(JOUR, send_email=False)
 
             for nom in ("adrien", "bea"):
-                # L'identifiant a été généré au premier passage, et écrit dans le document.
-                document = pathlib.Path(tmpdir) / "profils" / f"{nom}.json"
-                identifiant = json.loads(document.read_text(encoding="utf-8"))[CLE_ID]
+                # L'identifiant a été généré à la création, en base.
+                identifiant = tournee._annuaire.fiche(nom).id
                 self.assertTrue(
                     (pathlib.Path(tmpdir) / "output" / identifiant / JOUR.isoformat()).is_dir()
                 )
 
-    def test_two_profiles_sharing_an_id_are_both_skipped(self):
-        """Ils écriraient dans le même répertoire : aucun des deux n'est servi."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            documents = {
-                "adrien": {CLE_ID: ID_BEA, "profil": "A"},
-                "bea": {CLE_ID: ID_BEA, "profil": "B"},
-                "carl": {"profil": "C"},
-            }
-            tournee, client, vus = self._tournee(tmpdir, documents)
+    def test_two_profiles_sharing_an_id_cannot_be_created_in_the_base(self):
+        """La clé primaire tranche : un second profil au même `id` est refusé à l'écriture."""
+        from rssresume.annuaire_sqlite import ProfilDejaPris
 
-            self.assertEqual(["adrien", "bea"], tournee.run(JOUR, send_email=False))
-            self.assertEqual(["carl"], list(vus))
-            self.assertEqual(0, client.appels_marquage)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            annuaire = AnnuaireSqlite(pathlib.Path(tmpdir) / "profils.sqlite3")
+            annuaire.creer("adrien", {"profil": "A"}, id=ID_BEA)
+            with self.assertRaises(ProfilDejaPris):
+                annuaire.creer("bea", {"profil": "B"}, id=ID_BEA)
+            self.assertEqual(["adrien"], annuaire.usernames())
 
     def test_a_plain_text_document_fails_only_its_profile(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -613,18 +544,28 @@ class TourneeTests(unittest.TestCase):
 
             self.assertEqual(0, client.appels_marquage)
 
-    def test_a_badly_named_file_does_not_stop_the_others_nor_the_marking(self):
+    def test_a_badly_named_username_in_the_base_fails_only_its_profile(self):
+        """Une ligne de la base modifiée à la main avec un nom invalide : échec isolé,
+        et rien n'est marqué tant qu'un profil a échoué."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            documents = {**self.DEUX, "Jean Paul": {"profil": "J"}}
-            tournee, client, vus = self._tournee(tmpdir, documents)
+            tournee, client, vus = self._tournee(tmpdir, self.DEUX)
+            connexion = sqlite3.connect(tournee._annuaire.chemin)
+            try:
+                connexion.execute(
+                    "INSERT INTO profils (id, username, document, cree_le, modifie_le) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (nouvel_id(), "Jean Paul", json.dumps({"profil": "J"}), "2026-08-23", "2026-08-23"),
+                )
+                connexion.commit()
+            finally:
+                connexion.close()
 
-            with mock.patch("rssresume.profil.console.error"):
-                self.assertEqual([], tournee.run(JOUR, send_email=False))
+            self.assertEqual(["Jean Paul"], tournee.run(JOUR, send_email=False))
 
             self.assertEqual(["adrien", "bea"], sorted(vus))
-            self.assertEqual(1, client.appels_marquage)
+            self.assertEqual(0, client.appels_marquage)
 
-    def test_an_empty_directory_serves_nobody_without_failing(self):
+    def test_an_empty_base_serves_nobody_without_failing(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tournee, client, vus = self._tournee(tmpdir, {})
 
@@ -647,6 +588,7 @@ class TourneeTests(unittest.TestCase):
             return DigestService(
                 config=config,
                 freshrss_client=freshrss.pour(config.username),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -718,11 +660,7 @@ class TourneeFusionParProfilTests(unittest.TestCase):
     URL_COMMUNE = "https://example.com/fait"
 
     def _tournee(self, tmpdir, documents):
-        dossier = pathlib.Path(tmpdir) / "profils"
-        dossier.mkdir()
-        for nom, document in documents.items():
-            ecrire(dossier, f"{nom}.json", document)
-        annuaire = AnnuaireDossierCatalogue(dossier, catalogue_public("Tech", "News"))
+        annuaire = annuaire_base(tmpdir, documents, catalogue_public("Tech", "News"))
         tech = dataclasses.replace(article("item-tech"), url=self.URL_COMMUNE)
         news = dataclasses.replace(article("item-news"), category="News", url=self.URL_COMMUNE)
         client = FreshRSSQuiOublieLesLus({"Tech": [tech], "News": [news]})
@@ -754,6 +692,7 @@ class TourneeFusionParProfilTests(unittest.TestCase):
             return Espion(
                 config=config,
                 freshrss_client=freshrss.pour(config.username),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -846,13 +785,11 @@ class TourneeCatalogueTests(unittest.TestCase):
 
     def _tournee(self, tmpdir, noms, catalogue, categories=()):
         """Une tournée sur `JOURNEE`, catégories découvertes dans FreshRSS sauf si
-        `categories` les fixe ; `catalogue` à `None` laisse le dossier sans catalogue, donc
+        `categories` les fixe ; `catalogue` à `None` laisse la base sans catalogue, donc
         ouvert."""
-        dossier = pathlib.Path(tmpdir) / "profils"
-        dossier.mkdir()
-        for nom in noms:
-            ecrire(dossier, f"{nom}.json", {"profil": nom.upper()})
-        annuaire = AnnuaireDossier(dossier) if catalogue is None else AnnuaireDossierCatalogue(dossier, catalogue)
+        annuaire = annuaire_base(
+            tmpdir, {nom: {"profil": nom.upper()} for nom in noms}, catalogue
+        )
         client = FreshRSSQuiOublieLesLus(
             {categorie: [article_de(categorie, i) for i in ids] for categorie, ids in self.JOURNEE.items()}
         )
@@ -868,6 +805,7 @@ class TourneeCatalogueTests(unittest.TestCase):
             return DigestService(
                 config=config,
                 freshrss_client=freshrss.pour(config.username),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=espions["resumeur"],
                 audio_generator=FakeAudioGenerator(),
                 email_sender=espions["courrier"],
@@ -982,7 +920,7 @@ class TourneeCatalogueTests(unittest.TestCase):
             self.assertEqual(0, client.appels_marquage)
 
     def test_an_open_catalogue_refuses_several_profiles(self):
-        """En mode dossier, le remède passe par la base : `importer-catalogue` seul l'exige."""
+        """En base, le remède est `importer-catalogue` : la base est la seule source."""
         with tempfile.TemporaryDirectory() as tmpdir:
             tournee, client = self._tournee(tmpdir, ["adrien", "bea"], None)
 
@@ -990,8 +928,6 @@ class TourneeCatalogueTests(unittest.TestCase):
                 tournee.run(JOUR, send_email=False)
 
             message = str(leve.exception)
-            self.assertIn("RSSRESUME_PROFILES_DB", message)
-            self.assertIn("python -m rssresume.api importer <dossier>", message)
             self.assertIn("importer-catalogue", message)
             self.assertEqual({}, self.espions)
             self.assertEqual(0, client.appels_marquage)
@@ -1012,7 +948,7 @@ class TourneeCatalogueTests(unittest.TestCase):
     def test_a_corrupted_catalogue_stops_the_tour_before_any_reading(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tournee, client = self._tournee(tmpdir, ["adrien", "bea"], self.CATALOGUE)
-            with mock.patch.object(AnnuaireDossierCatalogue, "catalogue", side_effect=ValueError("ligne")):
+            with mock.patch.object(AnnuaireSqlite, "catalogue", side_effect=ValueError("ligne")):
                 with self.assertRaises(ValueError):
                     tournee.run(JOUR)
 

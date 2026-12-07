@@ -23,8 +23,10 @@ import uuid
 from unittest import mock
 
 from rssresume import cli, runlog
+from rssresume.annuaire_sqlite import AnnuaireSqlite
+from rssresume.cache_scoring import CacheScoringSqlite
 from rssresume.config import AUDIO_MODE_CATEGORY, AUDIO_MODE_GLOBAL
-from rssresume.profil import ENV_PROFIL, ENV_PROFILES_DIR, AnnuaireDossier
+from rssresume.profil import ENV_PROFIL, ENV_PROFILES_DB, ENV_PROFILES_DIR
 from rssresume.tools import console
 from tests.support import make_config
 from tests.test_multiprofil import catalogue_public
@@ -39,25 +41,24 @@ def id_de(nom):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, nom))
 
 
-def dossier_profils(racine, *noms):
-    """Un dossier de profils sous `racine`, un document par nom ; rend l'environnement."""
-    dossier = pathlib.Path(racine) / "profils"
-    dossier.mkdir(exist_ok=True)
+def base_profils(racine, *noms):
+    """Une base SQLite de profils sous `racine`, un document par nom ; rend l'environnement."""
+    annuaire = AnnuaireSqlite(pathlib.Path(racine) / "profils.sqlite3")
     for nom in noms:
-        (dossier / f"{nom}.json").write_text(
-            json.dumps(
-                {"id": id_de(nom), "profil": f"Profil de {nom}", "email": f"{nom}@example.com"}
-            ),
-            encoding="utf-8",
-        )
-    return {ENV_PROFILES_DIR: str(dossier)}
+        if nom not in annuaire.usernames():
+            annuaire.creer(
+                nom,
+                {"profil": f"Profil de {nom}", "email": f"{nom}@example.com"},
+                id=id_de(nom),
+            )
+    return {ENV_PROFILES_DB: str(annuaire.chemin)}
 
 
 def mode_retenu(mode_environnement, options=()):
     """Le mode que `main` a réellement remis au service, l'option ayant eu son mot à dire."""
     with tempfile.TemporaryDirectory() as tmpdir:
         config = dataclasses.replace(make_config(tmpdir), audio_mode=mode_environnement)
-        env = dossier_profils(tmpdir, PROFIL)
+        env = base_profils(tmpdir, PROFIL)
         with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.object(cli.AppConfig, "from_env", return_value=config):
             with mock.patch.object(cli, "build_service") as build:
@@ -117,14 +118,14 @@ def journee_produite(racine, username=PROFIL):
 def lance(argv, racine, debug_env=False, env=None):
     """Exécute `main` sur une configuration de test ; renvoie (code, sortie console).
 
-    L'environnement est remplacé, par `env`, sinon par un dossier qui ne déclare que
+    L'environnement est remplacé, par `env`, sinon par une base qui ne déclare que
     `PROFIL`, pour que les profils servis ne dépendent pas du poste qui lance la suite.
     """
     config = dataclasses.replace(
         make_config(racine), output_dir=pathlib.Path(racine), debug=debug_env
     )
     if env is None:
-        env = dossier_profils(racine, PROFIL)
+        env = base_profils(racine, PROFIL)
     sortie = io.StringIO()
     with mock.patch.dict(os.environ, env, clear=True), \
             mock.patch.object(cli.AppConfig, "from_env", return_value=config):
@@ -144,7 +145,7 @@ class CategoriesLimitOptionTests(unittest.TestCase):
     def test_categories_overrides_the_environment_selection(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             config = dataclasses.replace(make_config(tmpdir), categories=["News"])
-            env = dossier_profils(tmpdir, PROFIL)
+            env = base_profils(tmpdir, PROFIL)
             with mock.patch.dict(os.environ, env, clear=True), \
                     mock.patch.object(cli.AppConfig, "from_env", return_value=config):
                 with mock.patch.object(cli.FreshRSSClient, "list_categories", return_value=["Tech", "News"]):
@@ -157,7 +158,7 @@ class CategoriesLimitOptionTests(unittest.TestCase):
     def test_limit_is_passed_to_the_service(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             config = make_config(tmpdir)
-            env = dossier_profils(tmpdir, PROFIL)
+            env = base_profils(tmpdir, PROFIL)
             with mock.patch.dict(os.environ, env, clear=True), \
                     mock.patch.object(cli.AppConfig, "from_env", return_value=config):
                 with mock.patch.object(cli, "build_service") as build:
@@ -169,7 +170,7 @@ class CategoriesLimitOptionTests(unittest.TestCase):
     def test_unknown_category_is_reported_and_stops_the_run(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             config = dataclasses.replace(make_config(tmpdir), categories=["Tech", "News"])
-            env = dossier_profils(tmpdir, PROFIL)
+            env = base_profils(tmpdir, PROFIL)
             sortie = io.StringIO()
             with mock.patch.dict(os.environ, env, clear=True), \
                     mock.patch.object(cli.AppConfig, "from_env", return_value=config):
@@ -188,7 +189,7 @@ class CategoriesLimitOptionTests(unittest.TestCase):
     def test_categories_check_fails_explicitly_when_freshrss_is_unavailable(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             config = dataclasses.replace(make_config(tmpdir), categories=["Tech", "News"])
-            env = dossier_profils(tmpdir, PROFIL)
+            env = base_profils(tmpdir, PROFIL)
             sortie = io.StringIO()
             with mock.patch.dict(os.environ, env, clear=True), \
                     mock.patch.object(cli.AppConfig, "from_env", return_value=config):
@@ -277,25 +278,14 @@ class ProfilOptionTests(unittest.TestCase):
     """`--profil` cible une personne ; sans lui, toutes. Les relectures suivent."""
 
     def _dossier(self, racine, *noms):
-        return dossier_profils(racine, *noms)
+        return base_profils(racine, *noms)
 
     def _catalogue(self):
-        """Un catalogue pour le dossier : sans lui, la tournée de deux profils refuse de
+        """Un catalogue pour la base : sans lui, la tournée de deux profils refuse de
         démarrer, ce que ces tests ne jugent pas."""
         return mock.patch.object(
-            AnnuaireDossier, "catalogue", return_value=catalogue_public("Tech", "News")
+            AnnuaireSqlite, "catalogue", return_value=catalogue_public("Tech", "News")
         )
-
-    def test_nothing_declared_reads_and_builds_nothing(self):
-        """Ni dossier ni document : pas d'action, pas de résumé."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with mock.patch.object(cli.FreshRSSClient, "list_categories") as lecture:
-                code, sortie, build = lance([], tmpdir, env={})
-
-            self.assertEqual(0, code)
-            build.assert_not_called()
-            lecture.assert_not_called()
-            self.assertIn("aucun profil", sortie)
 
     def test_an_inline_profile_without_a_document_fails_at_launch(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -363,6 +353,73 @@ class ProfilOptionTests(unittest.TestCase):
                 _, _, build = lance(["--dry-run", "--profil", "bea"], tmpdir, env=env)
 
             self.assertEqual(["bea"], [appel.args[0].username for appel in build.call_args_list])
+
+
+class ProfilsDbObligatoireTests(unittest.TestCase):
+    """BL-102 : `RSSRESUME_PROFILES_DB` est obligatoire pour la tournée.
+
+    Sans elle, la commande de tournée échoue avec un message qui nomme la variable et la
+    commande d'import ; `--journal` et `--send-only` ne la demandent pas. Avec elle, le
+    service est assemblé avec un cache de scoring réel, lu et écrit dans la base.
+    """
+
+    def test_a_run_without_the_profiles_db_fails_with_a_clear_message(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch.object(cli.FreshRSSClient, "list_categories") as lecture:
+                code, sortie, build = lance([], tmpdir, env={})
+
+            self.assertEqual(2, code)
+            self.assertIn(ENV_PROFILES_DB, sortie)
+            self.assertIn("python -m rssresume.api importer", sortie)
+            build.assert_not_called()
+            lecture.assert_not_called()
+
+    def test_a_legacy_source_without_the_db_fails_with_the_import_command(self):
+        """`RSSRESUME_PROFILES_DIR` posée sans la base : refus au lancement, message clair."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(ValueError) as leve:
+                lance([], tmpdir, env={ENV_PROFILES_DIR: str(pathlib.Path(tmpdir) / "profils")})
+            message = str(leve.exception)
+            self.assertIn(ENV_PROFILES_DIR, message)
+            self.assertIn(ENV_PROFILES_DB, message)
+            self.assertIn("python -m rssresume.api importer", message)
+
+    def test_journal_and_send_only_do_not_require_the_db(self):
+        """Les commandes de relecture ne passent pas par l'assemblage : pas d'erreur de base."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            journee_produite(tmpdir)
+
+            code, sortie, build = lance(["--journal"], tmpdir, env={})
+
+            self.assertEqual(0, code)
+            self.assertNotIn(ENV_PROFILES_DB, sortie)
+            build.assert_not_called()
+
+    def test_build_service_refuses_to_run_without_the_db(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config = make_config(tmpdir)
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(ValueError) as leve:
+                    cli.build_service(config)
+            self.assertIn(ENV_PROFILES_DB, str(leve.exception))
+            self.assertIn("python -m rssresume.api importer", str(leve.exception))
+
+    def test_with_the_db_the_service_carries_a_real_scoring_cache(self):
+        """La base renseignée : le cache `scores` est celui de la base, lu et écrit."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            chemin = pathlib.Path(tmpdir) / "profils.sqlite3"
+            env = {ENV_PROFILES_DB: str(chemin)}
+            config = make_config(tmpdir)
+
+            with mock.patch.dict(os.environ, env, clear=True):
+                service = cli.build_service(config)
+
+            self.assertIsInstance(service._cache_scoring, CacheScoringSqlite)
+            cache = service._cache_scoring
+            self.assertIsNone(cache.note("item-1", "empreinte-test"))
+            from rssresume.models import Note
+            cache.enregistrer("item-1", "empreinte-test", Note(9, "cyber", "angle"))
+            self.assertEqual(Note(9, "cyber", "angle"), cache.note("item-1", "empreinte-test"))
 
 
 if __name__ == "__main__":

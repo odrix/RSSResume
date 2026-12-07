@@ -590,7 +590,7 @@ class AnnuaireSqlite(Annuaire):
         return [
             username
             for username, document in lignes
-            if json.loads(document).get(CLE_DESACTIVE) is not True
+            if not _desactive(document)
         ]
 
     # --- Les retours sur les journées ------------------------------------------------
@@ -800,12 +800,6 @@ class AnnuaireSqlite(Annuaire):
         except ValueError as exc:
             raise CatalogueIllisible(str(exc)) from exc
 
-    def remede_sans_catalogue(self) -> str:
-        return (
-            "Importer le catalogue dans la base (python -m rssresume.api importer-catalogue "
-            "<fichier.json>, voir docs/categories.exemple.json)."
-        )
-
     def remplacer_catalogue(self, catalogue: Catalogue) -> None:
         """Remplace tout le catalogue, dans une transaction.
 
@@ -830,6 +824,15 @@ class AnnuaireSqlite(Annuaire):
         if not isinstance(contenu, dict) or contenu.get(CLE_ID) != id:
             raise ValueError(f"{username} : le document en base ne porte pas l'identifiant {id}.")
         return Fiche(id, username, contenu, cree_le, modifie_le)
+
+
+def _desactive(document: str) -> bool:
+    """Vrai si le document porte `desactive: true`. Illisible : `False`, le profil est
+    servi et c'est `lecteur` qui lèvera proprement, isolément, à la lecture."""
+    try:
+        return json.loads(document).get(CLE_DESACTIVE) is True
+    except (json.JSONDecodeError, AttributeError):
+        return False
 
 
 def _categories_suivies(stocke: str) -> list[str]:

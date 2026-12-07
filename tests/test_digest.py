@@ -61,6 +61,7 @@ class EnrichissementCveTests(unittest.TestCase):
             service = DigestService(
                 config=make_config(tmpdir),
                 freshrss_client=FakeFreshRSSClient({"Tech": articles or [avis], "News": []}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -95,6 +96,7 @@ class MarkAsReadTests(unittest.TestCase):
             service = DigestService(
                 config=config,
                 freshrss_client=client,
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -143,6 +145,7 @@ class DigestServiceTests(unittest.TestCase):
             service = DigestService(
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": [make_article()], "News": []}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=email_sender,
@@ -164,6 +167,7 @@ class DigestServiceTests(unittest.TestCase):
             DigestService(
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": [make_article()], "News": []}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=email_sender,
@@ -186,6 +190,7 @@ class DigestServiceTests(unittest.TestCase):
             service = DigestService(
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": [make_article()], "News": []}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -203,6 +208,7 @@ class DigestServiceTests(unittest.TestCase):
             service = DigestService(
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": [], "News": []}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -223,6 +229,7 @@ class DigestServiceTests(unittest.TestCase):
             service = DigestService(
                 config=make_config(tmpdir),
                 freshrss_client=FakeFreshRSSClient({"Tech": [], "News": []}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=summary_generator,
                 audio_generator=audio_generator,
                 email_sender=FakeEmailSender(),
@@ -241,6 +248,7 @@ class DigestServiceTests(unittest.TestCase):
             service = DigestService(
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Culture": []}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=email_sender,
@@ -258,6 +266,7 @@ class DigestServiceTests(unittest.TestCase):
             service = DigestService(
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": [], "Non classé": []}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -334,6 +343,7 @@ class CertfrRoutingTests(unittest.TestCase):
         service = DigestService(
             config=config,
             freshrss_client=client,
+            cache_scoring=FakeCacheScoring(),
             summary_generator=collaborateurs.get("summary_generator") or SummaryGenerator(None),
             audio_generator=collaborateurs.get("audio_generator") or FakeAudioGenerator(),
             email_sender=FakeEmailSender(),
@@ -480,6 +490,7 @@ class AudioGlobalTests(unittest.TestCase):
         service = DigestService(
             config=config,
             freshrss_client=FakeFreshRSSClient(articles_by_category),
+            cache_scoring=FakeCacheScoring(),
             summary_generator=SummaryGenerator(None),
             audio_generator=FakeAudioGenerator(),
             email_sender=sender,
@@ -609,6 +620,7 @@ class LimitArticlesTests(unittest.TestCase):
             service = DigestService(
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": articles}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=summary,
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -654,6 +666,7 @@ class FluxExclusTests(unittest.TestCase):
             service = DigestService(
                 config=config,
                 freshrss_client=self.client,
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=self.summary,
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -1074,6 +1087,7 @@ class CertfrHorsFusionTests(unittest.TestCase):
         return DigestService(
             config=config,
             freshrss_client=FakeFreshRSSClient(articles_by_category),
+            cache_scoring=FakeCacheScoring(),
             summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
             audio_generator=FakeAudioGenerator(),
             email_sender=FakeEmailSender(),
@@ -1185,6 +1199,25 @@ class FusionsDansLaJourneeTests(unittest.TestCase):
             self.assertEqual("Tech", fusion["fusionne_dans_categorie"])
             self.assertEqual("Le fait du jour", fusion["sujet"])
             self.assertEqual(self.URL_COMMUNE, fusion["sujet_url"])
+
+
+class CacheScoringObligatoireTests(unittest.TestCase):
+    """BL-102 : le cache de scoring est toujours présent, il n'y a plus de cas `None`.
+
+    La base des profils (`RSSRESUME_PROFILES_DB`) est obligatoire pour la tournée :
+    `DigestService` exige un cache au constructeur, sans valeur par défaut.
+    """
+
+    def test_sans_cache_le_service_ne_se_construit_pas(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(TypeError):
+                DigestService(
+                    config=make_config(tmpdir),
+                    freshrss_client=FakeFreshRSSClient({"Tech": []}),
+                    summary_generator=SummaryGenerator(None),
+                    audio_generator=FakeAudioGenerator(),
+                    email_sender=FakeEmailSender(),
+                )
 
 
 if __name__ == "__main__":

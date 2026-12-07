@@ -15,10 +15,11 @@ import unittest
 from unittest import mock
 
 from rssresume import cli, ephemeride, runlog
+from rssresume.annuaire_sqlite import AnnuaireSqlite
 from rssresume.config import AppConfig
 from rssresume.digest import DigestService
-from rssresume.profil import ENV_PROFIL_FILE
-from tests.support import FakeAudioGenerator, FakeEmailSender, FakeFreshRSSClient, make_config
+from rssresume.profil import ENV_PROFILES_DB
+from tests.support import FakeAudioGenerator, FakeCacheScoring, FakeEmailSender, FakeFreshRSSClient, make_config
 
 JOUR = dt.date(2026, 8, 29)
 
@@ -398,7 +399,7 @@ class MemeLettreTests(unittest.TestCase):
             # Le passage du jour, sur la même journée et la même éphéméride : celle que le
             # renvoi recalcule, faute de `journee.json`.
             du_jour = FakeEmailSender()
-            service = DigestService(config, FakeFreshRSSClient({}), mock.Mock(), FakeAudioGenerator(), du_jour)
+            service = DigestService(config, FakeFreshRSSClient({}), mock.Mock(), FakeAudioGenerator(), du_jour, FakeCacheScoring())
             envoi = dt.datetime.now(config.timezone).date()
             service._send_email(
                 JOUR, runlog.read_day(day_dir), ephemeride.pour_envoi(None, envoi)
@@ -427,16 +428,12 @@ class SendOnlyArgumentsTests(unittest.TestCase):
     def test_send_only_never_builds_the_service(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             config = AppConfig(**{**make_config(tmpdir).__dict__, "output_dir": pathlib.Path(tmpdir)})
-            # Le seul profil est celui du document, et sa sortie est à son nom : la
+            # Le seul profil est celui de la base, et sa sortie est à son id : la
             # journée est écrite là où le renvoi la cherche.
-            document = pathlib.Path(tmpdir) / "adrien.json"
-            identifiant = "0b6f7e0a-3c55-4a8e-9a43-1f2d0c9e8b71"
-            document.write_text(
-                f'{{"id": "{identifiant}", "profil": "P", "email": "a@example.com"}}',
-                encoding="utf-8",
-            )
-            ecrire_journee(pathlib.Path(tmpdir) / identifiant)
-            with mock.patch.dict(os.environ, {ENV_PROFIL_FILE: str(document)}, clear=True), \
+            annuaire = AnnuaireSqlite(pathlib.Path(tmpdir) / "profils.sqlite3")
+            fiche = annuaire.creer("adrien", {"profil": "P", "email": "a@example.com"})
+            ecrire_journee(pathlib.Path(tmpdir) / fiche.id)
+            with mock.patch.dict(os.environ, {ENV_PROFILES_DB: str(annuaire.chemin)}, clear=True), \
                     mock.patch.object(cli.AppConfig, "from_env", return_value=config):
                 with mock.patch.object(cli, "build_service") as build:
                     with mock.patch.object(cli.mail, "sender", return_value=FakeSender()):

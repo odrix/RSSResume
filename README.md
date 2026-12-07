@@ -69,7 +69,7 @@ Les journées produites avant les profils sont directement sous `output/<date>/`
 (ici `adrien` ; la première commande génère l'id s'il manque, et l'affiche) :
 
 ```bash
-ID=$(python -c "from rssresume.profil import charger_profil; print(charger_profil('input/profils', 'adrien').id)")
+ID=$(python -c "import os; from rssresume.annuaire_sqlite import AnnuaireSqlite; print(AnnuaireSqlite(os.environ['RSSRESUME_PROFILES_DB']).fiche('adrien').id)")
 cd output && mkdir -p "$ID" && mv [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] "$ID"/
 ```
 
@@ -166,13 +166,14 @@ Variables optionnelles :
 - `RSSRESUME_TIMEZONE=Europe/Paris`, fuseau dans lequel une journée commence et finit.
   En UTC, un article publié à 1 h du matin à Paris en heure d'été tombe dans la veille,
   donc dans une journée déjà livrée : il n'apparaît dans aucun digest
-- `RSSRESUME_PROFILES_DIR=/data/profils`, le dossier des profils, un `{username}.json` par
-  personne (voir [Plusieurs profils](#plusieurs-profils)). Exclusif des deux suivantes
-- `RSSRESUME_PROFILE_FILE=input/moi/adrien.json`, le document d'une seule personne : profil de
-  pertinence, stack surveillée, destinataire du digest (voir ci-dessous). Le nom du fichier
-  devient le nom du profil
-- sans l'une ni l'autre, aucun profil : le passage ne fait rien. `RSSRESUME_PROFILE` (le profil
-  en clair) n'est plus lue, et fait échouer le lancement si elle est posée
+- `RSSRESUME_PROFILES_DB=/data/profils.sqlite3`, la base SQLite des profils, **obligatoire
+  pour la tournée** : c'est elle qu'édite l'[API HTTP](#api-http), et c'est elle qui porte le
+  cache de scoring (table `scores`). Sans elle, la commande de tournée échoue au lancement
+  avec un message qui nomme la variable et la commande d'import. `RSSRESUME_PROFILES_DIR`
+  (dossier de `{username}.json`) et `RSSRESUME_PROFILE_FILE` (document unique) ne servent
+  plus la tournée : posées sans la base, elles font échouer le lancement, avec la commande
+  qui migre (`python -m rssresume.api importer <dossier ou fichier>`). `RSSRESUME_PROFILE`
+  (le profil en clair) fait échouer le lancement si elle est posée
 - `RSSRESUME_SCORE_THRESHOLD=7`, score minimal pour entrer dans le digest
 - `RSSRESUME_CATEGORY_THRESHOLDS=Tech generaliste=5`, seuil propre à une catégorie, sous
   la forme `Catégorie=score`, plusieurs entrées séparées par des virgules
@@ -294,9 +295,9 @@ une faille bénigne. Rien n'est déduit, rien n'est inventé, sur un avis de sé
 information fabriquée est pire que pas d'information.
 
 La liste n'a pas de variable d'environnement à elle : ce qu'on exploite est aussi personnel que
-ce qu'on veut lire, et se déclare au même endroit, le document que `RSSRESUME_PROFILE_FILE`
-désigne, hors du dépôt. Elle est lue au lancement, avec le profil : une entrée fautive fait
-échouer le démarrage plutôt que la catégorie d'avis d'un matin.
+ce qu'on veut lire, et se déclare au même endroit, le document du profil en base
+(`RSSRESUME_PROFILES_DB`), hors du dépôt. Elle est lue au lancement, avec le profil : une
+entrée fautive fait échouer le démarrage plutôt que la catégorie d'avis d'un matin.
 
 ### Fournisseurs de LLM
 
@@ -473,12 +474,13 @@ python -m rssresume --date 2026-08-23 --include-read --no-email
 ### Plusieurs profils
 
 Plusieurs personnes peuvent lire le même FreshRSS, chacune avec son profil de pertinence, sa
-stack et son adresse. `RSSRESUME_PROFILES_DIR` désigne un dossier qui contient un
-`{username}.json` par personne, au format du document de profil (clé `profil` exigée,
-`stack`, `email`, `prenom`). Le nom du fichier est le nom du profil : 2 à 32 caractères,
-minuscules, chiffres, `-` ou `_`, commençant par une lettre ou un chiffre. Un `.json` au nom
-invalide est signalé dans les logs et sauté, les autres profils sont servis ; un dossier absent
-fait échouer le lancement ; les fichiers qui ne sont pas des `.json` sont ignorés.
+stack et son adresse. Leurs documents vivent dans la base SQLite `RSSRESUME_PROFILES_DB`
+(obligatoire pour la tournée, voir [Configuration](#configuration)), éditée par l'[API
+HTTP](#api-http) : un `username` par ligne, le document JSON en colonne. Le `username` est
+le nom du profil : 2 à 32 caractères, minuscules, chiffres, `-` ou `_`, commençant par une
+lettre ou un chiffre. Une installation qui avait un dossier de `{username}.json` ou un
+document unique migre une fois : `python -m rssresume.api importer <dossier ou fichier>`,
+puis retire `RSSRESUME_PROFILES_DIR` / `RSSRESUME_PROFILE_FILE` de l'environnement.
 
 Chaque passage digère la journée pour chaque profil, dans l'ordre alphabétique :
 
@@ -499,16 +501,18 @@ Chaque passage digère la journée pour chaque profil, dans l'ordre alphabétiqu
   marque rien non plus tant que d'autres profils existent ; les articles restés non lus ne
   reviennent dans aucune autre journée.
 
-Sans dossier, `RSSRESUME_PROFILE_FILE` reste lu : ce document est l'unique profil, nommé
-d'après son fichier (`input/adrien.json` → `adrien`). Sans l'un ni l'autre, aucun profil : le
-passage ne lit rien et ne résume rien. Le dossier et `RSSRESUME_PROFILE_FILE` posés ensemble
-font échouer le lancement : déplacer le document dans le dossier et retirer la variable.
+La base est la **seule** source de profils de la tournée : `RSSRESUME_PROFILES_DB` est
+obligatoire, et sans elle la commande de tournée échoue au lancement (code de retour 2,
+message nommant la variable et `python -m rssresume.api importer <dossier>`). C'est elle
+qui porte le cache de scoring (table `scores`) : sans elle, chaque passage renoterait tous
+les articles sans persistance. `RSSRESUME_PROFILES_DIR` et `RSSRESUME_PROFILE_FILE` posées
+avec ou sans la base font échouer le lancement ; migrez d'abord, retirez-les ensuite.
 `RSSRESUME_PROFILE` fait échouer le lancement dans tous les cas.
 
-Avec `RSSRESUME_PROFILES_DB`, les profils viennent d'une base SQLite plutôt que d'un dossier :
-c'est elle qu'édite l'[API HTTP](#api-http), et le passage la sert exactement comme le dossier
-,même validation, même `--profil`, sortie sous `output/<id>/`. Elle est exclusive des trois
-autres variables.
+En base, les profils se servent exactement comme l'était le dossier : même validation, même
+`--profil`, sortie sous `output/<id>/`. À la migration dossier → base, une journée est
+renotée une fois (les anciens tags de scoring FreshRSS ne sont pas relus), soit environ
+0,004 $ par profil ; ensuite le cache rend chaque relance gratuite en scoring.
 
 #### Le catalogue des catégories
 
@@ -557,12 +561,11 @@ Sans catalogue, pas de base, ou table vide, tout est servi à tout le monde, com
 c'est accepté pour **un seul profil**, avec un avertissement à chaque passage ; dès **deux
 profils**, le passage refuse de démarrer (message d'erreur, code de sortie 2) et dit quoi faire :
 
-- en base, importer le catalogue (`importer-catalogue`) ;
-- avec un dossier de profils (`RSSRESUME_PROFILES_DIR`) ou un document unique, il n'existe
-  **pas** de catalogue hors de la base : passer d'abord à la base, poser
-  `RSSRESUME_PROFILES_DB`, `python -m rssresume.api importer <dossier>`, retirer
-  `RSSRESUME_PROFILES_DIR`, puis importer le catalogue. Une installation à plusieurs profils
-  en mode dossier ne tourne donc plus tant que cette migration n'est pas faite.
+- en base, importer le catalogue (`importer-catalogue`). Sans base, la tournée ne démarre
+  pas : poser `RSSRESUME_PROFILES_DB`, `python -m rssresume.api importer <dossier>`, retirer
+  `RSSRESUME_PROFILES_DIR` / `RSSRESUME_PROFILE_FILE`, puis importer le catalogue. Une
+  installation à plusieurs profils en mode dossier ne tourne donc plus tant que cette
+  migration n'est pas faite.
 
 Le catalogue dit *à qui* ; les variables d'environnement continuent de dire *quoi* et
 *comment* :
@@ -671,11 +674,12 @@ disque, et aucun appel n'est fait.
 Le profil de pertinence décide ce qui monte au-dessus du seuil, ce qui est raconté et sous quel
 angle : les trois prompts l'utilisent, notation, résumé d'article, digest audio. La stack décide
 quels avis CERT-FR font lever la tête. L'adresse décide où tout cela arrive. Les trois sont
-personnelles, et **ne vont pas dans le dépôt** : elles tiennent dans un document unique, sous
-`input/`, gitignoré.
+personnelles, et **ne vont pas dans le dépôt** : elles tiennent dans un document unique,
+dans la base des profils (`RSSRESUME_PROFILES_DB`), éditée par le site. Pour un document
+écrit à la main, hors de la base, le verser une fois sans toucher au fichier source :
 
 ```bash
-RSSRESUME_PROFILE_FILE=input/moi/profile.json
+python -m rssresume.api importer input/moi/profile.json
 ```
 
 ```json
@@ -720,9 +724,10 @@ présent mais mal formé, il fait échouer ce profil.
 Le document doit être un **objet JSON** : un texte brut ne peut pas porter son `id`, et le profil
 est alors sauté avec un message qui demande de le convertir.
 
-Sans document déclaré, **rien ne tourne** : ni lecture FreshRSS, ni résumé, ni email, le
-passage journalise « aucun profil ». `RSSRESUME_PROFILE`, le profil en clair sur une ligne,
-n'est plus lue : posée, elle fait échouer le lancement, pour qu'on la remplace par un document.
+Sans base déclarée (`RSSRESUME_PROFILES_DB` absent), **la tournée refuse de démarrer** :
+ni lecture FreshRSS, ni résumé, ni email. `RSSRESUME_PROFILE`, le profil en clair sur une
+ligne, n'est plus lue : posée, elle fait échouer le lancement, pour qu'on la remplace par un
+document en base.
 
 Le document est résolu **une fois au démarrage** : annoncé mais illisible, vide, au JSON cassé,
 sans texte à la clé `profil`, avec une entrée de stack fautive ou une adresse qui n'en est pas
@@ -894,7 +899,7 @@ les audios que le passage a écrits. Bibliothèque standard seulement (`http.ser
 | Variable | Effet | Défaut |
 | --- | --- | --- |
 | `RSSRESUME_API_TOKEN` | jeton exigé en `Authorization: Bearer …` ; absent ou < 32 caractères, le serveur ne démarre pas |, |
-| `RSSRESUME_PROFILES_DB` | la base des profils (obligatoire pour l'API) |, |
+| `RSSRESUME_PROFILES_DB` | la base des profils (obligatoire pour l'API **et** pour la tournée, qui y lit les profils et y écrit le cache de scoring) |, |
 | `RSSRESUME_OUTPUT_DIR` | où lire les journées, `<id>/<date>/` | `output` |
 | `RSSRESUME_API_HOST` / `RSSRESUME_API_PORT` | adresse d'écoute | `0.0.0.0` / `8080` |
 
