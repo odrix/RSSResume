@@ -14,7 +14,6 @@ import contextlib
 import dataclasses
 import datetime as dt
 import io
-import json
 import os
 import pathlib
 import tempfile
@@ -23,12 +22,14 @@ from unittest import mock
 
 from rssresume import cli
 from rssresume.alerte import AlerteEchecs
+from rssresume.annuaire_sqlite import AnnuaireSqlite
 from rssresume.digest import DigestService
 from rssresume.models import EchecProfil
+from rssresume.profil import ENV_PROFILES_DB
 from rssresume.summaries import SummaryGenerator
 from rssresume.tournee import Tournee
-from tests.support import FakeAudioGenerator, FakeEmailSender, make_config
-from tests.test_multiprofil import AnnuaireDossierCatalogue, FreshRSSQuiOublieLesLus, article, catalogue_public
+from tests.support import FakeAudioGenerator, FakeCacheScoring, FakeEmailSender, make_config
+from tests.test_multiprofil import FreshRSSQuiOublieLesLus, article, catalogue_public
 
 JOUR = dt.date(2026, 8, 23)
 #: L'adresse de l'exploitant des installations de ces tests.
@@ -55,13 +56,10 @@ class TourneeAlerteTests(unittest.TestCase):
     DEUX = {"adrien": {"profil": "A"}, "bea": {"profil": "B"}}
 
     def _tournee(self, tmpdir, alerte, echoue=()):
-        dossier = pathlib.Path(tmpdir) / "profils"
-        dossier.mkdir()
+        annuaire = AnnuaireSqlite(pathlib.Path(tmpdir) / "profils.sqlite3")
         for nom in self.DEUX:
-            (dossier / f"{nom}.json").write_text(
-                json.dumps({"profil": f"Profil de {nom}"}), encoding="utf-8"
-            )
-        annuaire = AnnuaireDossierCatalogue(dossier, catalogue_public("Tech", "News"))
+            annuaire.creer(nom, {"profil": f"Profil de {nom}"})
+        annuaire.remplacer_catalogue(catalogue_public("Tech", "News"))
         client = FreshRSSQuiOublieLesLus(
             {"Tech": [article("item-1")], "News": [article("item-2")]}
         )
@@ -72,6 +70,7 @@ class TourneeAlerteTests(unittest.TestCase):
             return DigestService(
                 config=config,
                 freshrss_client=freshrss.pour(config.username),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=SummaryGenerator(None),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),
@@ -221,10 +220,7 @@ class ChoixDuCLITests(unittest.TestCase):
 
     def _main(self, tmpdir, *options, admin_email=ADMIN):
         config = dataclasses.replace(make_config(tmpdir), admin_email=admin_email)
-        dossier = pathlib.Path(tmpdir) / "profils"
-        dossier.mkdir(exist_ok=True)
-        (dossier / f"{PROFIL}.json").write_text(json.dumps({"profil": "A"}), encoding="utf-8")
-        env = {"ENV_PROFILES_DIR": str(dossier), "RSSRESUME_PROFILES_DIR": str(dossier)}
+        env = {ENV_PROFILES_DB: str(pathlib.Path(tmpdir) / "profils.sqlite3")}
         sortie = io.StringIO()
         with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.object(cli.AppConfig, "from_env", return_value=config):

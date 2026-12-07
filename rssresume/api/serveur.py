@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from rssresume import llm
 from rssresume.annuaire_sqlite import AnnuaireSqlite
 from rssresume.apercu import ServiceApercu
+from rssresume.cache_scoring import CacheScoringSqlite
 from rssresume.api.routes import ROUTES, ErreurApi, Route
 from rssresume.api.sorties import Audio, Sorties
 from rssresume.config import (
@@ -214,6 +215,7 @@ class ApplicationApi:
             annuaire,
             llm.for_action(providers.SCORING),
             load_apercu_limite_jour(os.getenv(ENV_APERCU_LIMITE_JOUR)),
+            CacheScoringSqlite(annuaire.chemin),
         )
         return cls(jeton, annuaire, sorties, passage, apercu=apercu)
 

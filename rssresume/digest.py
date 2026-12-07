@@ -69,11 +69,11 @@ class DigestService:
         summary_generator: SummaryGeneratorProtocol,
         audio_generator: AudioGeneratorProtocol,
         email_sender: EmailSenderProtocol,
+        cache_scoring: ScoringCacheProtocol,
         scorer: ScorerProtocol | None = None,
         ephemeride_service: EphemerideServiceProtocol | None = None,
         certfr_service: CertfrServiceProtocol | None = None,
         montage_service: MontageServiceProtocol | None = None,
-        cache_scoring: ScoringCacheProtocol | None = None,
         alerte: AlerteEchecsProtocol | None = None,
     ):
         self._config = config
@@ -100,8 +100,9 @@ class DigestService:
         #: `None` quand aucune clé d'API ne le permet : tous les articles entrent alors
         #: dans le digest, sans note et sans seuil.
         self._scorer = scorer
-        #: Le cache des notes, clé (item_id, empreinte) : `None` en mode dossier de
-        #: profils (sans `RSSRESUME_PROFILES_DB`), où chaque passage renote tout.
+        #: Le cache des notes, clé (item_id, empreinte). Toujours présent : la base des
+        #: profils (`RSSRESUME_PROFILES_DB`) est obligatoire pour la tournée, et c'est
+        #: `cli.build_service` qui construit ce cache depuis elle.
         self._cache_scoring = cache_scoring
 
     def run(
@@ -754,8 +755,8 @@ class DigestService:
         """Note les articles, en réutilisant les notes déjà en cache.
 
         Renvoie (toutes les notes, celles calculées maintenant). Sans API configurée,
-        aucune note : tous les articles entrent dans le digest. Sans cache (`None`,
-        mode dossier de profils), chaque passage renote tout.
+        aucune note : tous les articles entrent dans le digest. Le cache est toujours
+        présent : la base des profils est obligatoire pour la tournée.
         """
         if self._scorer is None:
             return {}, {}
@@ -765,11 +766,7 @@ class DigestService:
         notes: dict[str, Note] = {}
 
         for article in articles:
-            note = (
-                self._cache_scoring.note(article.item_id, empreinte)
-                if self._cache_scoring is not None
-                else None
-            )
+            note = self._cache_scoring.note(article.item_id, empreinte)
             # La thématique est exigée autant que le score : une note dont la thématique
             # n'est plus un axe du profil rangerait l'article dans le mauvais groupe.
             if note is not None and self._config.axes.contient(note.thematique):
@@ -880,9 +877,9 @@ class DigestService:
 
         Le marquage comme lu, lui, attend la livraison : ces notes sont des données de
         cache, pas un accusé de livraison. Le tag `digested` des retenus, lui, reste
-        posé dans FreshRSS. Sans cache injecté (mode dossier), rien n'est persisté.
+        posé dans FreshRSS.
         """
-        if new_notes and self._cache_scoring is not None:
+        if new_notes:
             empreinte = self._scoring_fingerprint()
             for item_id, note in new_notes.items():
                 self._cache_scoring.enregistrer(item_id, empreinte, note)

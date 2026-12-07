@@ -36,11 +36,15 @@ argument, sinon l'environnement, sinon le profil par défaut ci-dessous. Ce déf
 décrit personne : il vaut pour quelqu'un dans la tech, sans dire de quel produit ni de
 quelle équipe.
 
-Plusieurs personnes lisent maintenant le même FreshRSS : un dossier de documents, un par
-personne, nommé d'après elle (`RSSRESUME_PROFILES_DIR`, voir `Annuaire`). Le nom du
-fichier, le `username`, n'est pas une étiquette décorative : il nomme le répertoire de
-sortie et préfixe les tags FreshRSS. C'est pourquoi il est contraint, et pourquoi un
-fichier mal nommé est une erreur et non un profil de plus.
+Plusieurs personnes lisent maintenant le même FreshRSS : leurs documents vivent dans la
+base SQLite des profils (`RSSRESUME_PROFILES_DB`, voir `Annuaire`), éditée par l'API.
+`RSSRESUME_PROFILES_DB` est obligatoire pour la tournée : c'est elle qui porte le cache de
+scoring, et sans elle chaque passage renoterait tous les articles. Un dossier de documents
+(`RSSRESUME_PROFILES_DIR`) ou un document unique (`RSSRESUME_PROFILE_FILE`) n'est plus
+servi : la migration se fait une fois par `python -m rssresume.api importer <dossier>`. Le
+`username` n'est pas une étiquette décorative : il nomme le préfixe des tags FreshRSS.
+C'est pourquoi il est contraint, et pourquoi un nom invalide est une erreur et non un
+profil de plus.
 
 Ce module est aussi lu par le site qui édite les profils : la validation d'un document
 (`profil_depuis_dict`) et celle d'un nom (`valider_username`) y sont publiques, pour qu'il
@@ -59,7 +63,6 @@ from typing import TYPE_CHECKING, Iterable
 
 from rssresume.certfr.stack import CLE_STACK, Stack, StackError
 from rssresume.axes import Axes, AxesError, CLE_AXES
-from rssresume.tools import console
 from rssresume.tools.text import casefold_ascii
 
 if TYPE_CHECKING:
@@ -67,23 +70,27 @@ if TYPE_CHECKING:
     from rssresume.models import Article
 
 #: Le texte du profil seul, pour un profil court. Ne porte ni stack ni destinataire :
-#: une valeur d'environnement est une ligne, pas un document.
+#: une valeur d'environnement est une ligne, pas un document. **Refusée** par la tournée :
+#: posée, elle fait échouer le lancement.
 ENV_PROFIL = "RSSRESUME_PROFILE"
 #: Le chemin du document, c'est-à-dire le cas d'une installation à une seule personne.
+#: **Refusée** par la tournée depuis que la base est obligatoire : migrer par
+#: `python -m rssresume.api importer <fichier>`.
 ENV_PROFIL_FILE = "RSSRESUME_PROFILE_FILE"
-#: Le dossier des documents, un `{username}.json` par personne. Exclusif des deux
-#: variables précédentes : voir `Annuaire.depuis_env`.
+#: Le dossier des documents, un `{username}.json` par personne. **Refusé** par la tournée :
+#: migrer par `python -m rssresume.api importer <dossier>`.
 ENV_PROFILES_DIR = "RSSRESUME_PROFILES_DIR"
 #: La base SQLite des profils, celle qu'édite l'API (`annuaire_sqlite.AnnuaireSqlite`).
-#: Exclusive des trois variables précédentes, pour la même raison que le dossier.
+#: Obligatoire pour la tournée : elle porte les profils **et** le cache de scoring.
+#: Exclusive des trois variables précédentes, pour la même raison qu'avant.
 ENV_PROFILES_DB = "RSSRESUME_PROFILES_DB"
 
 #: Un nom court, en minuscules, sans point ni espace : il devient un nom de répertoire
 #: et un préfixe de label FreshRSS, deux endroits où une majuscule ou un espace ne se
 #: relisent pas de la même façon partout.
 MOTIF_USERNAME = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
-#: L'extension d'un document du dossier. Les autres fichiers (un README, un `.gitkeep`)
-#: ne sont pas des profils et sont ignorés.
+#: L'extension d'un document de profil, côté import (`python -m rssresume.api importer`)
+#: : les autres fichiers d'un dossier importé (un README, un `.gitkeep`) sont ignorés.
 EXTENSION_PROFIL = ".json"
 
 #: Les clés du document. `profil` est la seule exigée.
@@ -649,26 +656,23 @@ class Annuaire:
     def catalogue(self) -> Catalogue:
         """Le catalogue des catégories (`categories.Catalogue`) : ouvert, sauf en base.
 
-        Seule la base sait le porter, un dossier de profils n'a pas d'endroit commun où
-        le ranger. Ouvert, il sert tout à tout le monde, et la tournée ne l'accepte que
-        pour une seule personne. Import différé : `categories` dépend de ce module.
+        Seule la base sait le porter : c'est la seule source de profils de la tournée.
+        Ouvert, il sert tout à tout le monde, et la tournée ne l'accepte que pour une
+        seule personne. Import différé : `categories` dépend de ce module.
         """
         from rssresume.categories import CatalogueOuvert
 
         return CatalogueOuvert()
 
     def remede_sans_catalogue(self) -> str:
-        """Ce qu'il faut faire pour avoir un catalogue, depuis cette source de profils.
+        """Ce qu'il faut faire pour avoir un catalogue : l'importer dans la base.
 
-        Hors de la base, il n'y a nulle part où le ranger : le seul remède est d'y passer,
-        et le message doit le dire plutôt que de proposer une commande qui exige la base.
+        La base est la seule source de profils de la tournée, le catalogue n'a donc
+        qu'un seul endroit où vivre.
         """
         return (
-            f"Hors de la base, aucun catalogue n'est possible : passer à la base des profils "
-            f"({ENV_PROFILES_DB}, puis python -m rssresume.api importer <dossier>, et retirer "
-            f"{ENV_PROFILES_DIR} / {ENV_PROFIL_FILE}), puis importer le catalogue "
-            "(python -m rssresume.api importer-catalogue <fichier.json>, voir "
-            "docs/categories.exemple.json)."
+            "Importer le catalogue dans la base (python -m rssresume.api importer-catalogue "
+            "<fichier.json>, voir docs/categories.exemple.json)."
         )
 
     def lecteur(self, username: str) -> Lecteur:
@@ -698,38 +702,6 @@ class Annuaire:
         except ValueError:
             return None
 
-    @staticmethod
-    def _lire_document(fichier: pathlib.Path) -> Profil:
-        """Le profil d'un document, avec son identifiant, généré et écrit s'il manque.
-
-        Le document doit être un objet JSON : un texte brut n'a pas de place où ranger
-        l'identifiant, et sans lui la personne n'a pas de répertoire de sortie.
-
-        L'identifiant manquant est écrit dans le fichier même, clés existantes
-        conservées : généré à chaque passage, il changerait chaque matin, et la
-        personne retrouverait chaque matin un répertoire vide.
-        """
-        try:
-            contenu = fichier.read_text(encoding="utf-8").strip()
-        except OSError as exc:
-            raise ValueError(f"Profil illisible : {fichier} ({exc})") from exc
-        if not contenu.startswith("{"):
-            raise ValueError(
-                f"{fichier} : un profil est un objet JSON, pas du texte brut, il doit pouvoir "
-                f'porter son « {CLE_ID} ». Le convertir en {{"{CLE_PROFIL}": "…"}}.'
-            )
-        try:
-            document = json.loads(contenu)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"{fichier} : JSON invalide : {exc}") from exc
-        profil = profil_depuis_dict(document, str(fichier))
-        if not profil.id:
-            profil.id = nouvel_id()
-            complet = {CLE_ID: profil.id, **document}
-            fichier.write_text(json.dumps(complet, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            console.log(f"Profil {fichier} : identifiant {profil.id} généré et écrit dans le document")
-        return profil
-
     def cibles(self, username: str | None = None) -> list[str]:
         """Les noms à servir : tous, ou celui demandé, qui doit exister.
 
@@ -754,54 +726,40 @@ class Annuaire:
         """L'annuaire que l'environnement décrit. Ambigu : `ValueError`, au lancement.
 
         - `RSSRESUME_PROFILES_DB` : un profil par ligne de la base, exclusive de tout le
-          reste (`_annuaire_sqlite`) ;
-        - `RSSRESUME_PROFILES_DIR` : un profil par fichier du dossier ;
-        - sinon `RSSRESUME_PROFILE_FILE` : ce document est l'unique profil, nommé
-          d'après son fichier (`input/adrien.json` → `adrien`) ;
-        - sinon personne : la tournée ne lit rien et ne résume rien.
-
-        Le dossier **et** une des variables à profil unique sont refusés ensemble :
-        servir l'un en ignorant l'autre ferait disparaître une personne, ou en ferait
-        apparaître une, sans que rien ne le dise. C'est l'état transitoire d'une
-        migration, et il doit se voir au déploiement.
-
-        `RSSRESUME_PROFILE` n'est plus servie par la tournée : un profil sans nom n'a ni
-        répertoire ni préfixe de tags. Posée, elle lève plutôt que d'être ignorée, sans
-        quoi une installation qui en dépendait cesserait d'envoyer son digest sans un mot.
+          reste (`_annuaire_sqlite`). C'est la seule source de profils de la tournée :
+          c'est elle qui porte le cache de scoring, et sans elle chaque passage renoterait
+          tous les articles sans persistance ;
+        - `RSSRESUME_PROFILES_DIR`, `RSSRESUME_PROFILE_FILE` ou `RSSRESUME_PROFILE` posées
+          sans la base : refusées, avec la commande qui migre (`python -m rssresume.api
+          importer <dossier>`) ;
+        - rien de déclaré : `AnnuaireVide`, personne à servir. Atteignable seulement par
+          les commandes de relecture (`--journal`, `--send-only`), qui n'ont pas besoin de
+          la base ; la tournée, elle, la refuse explicitement (`cli.main`).
         """
         base = (os.getenv(ENV_PROFILES_DB) or "").strip()
         if base:
             return _annuaire_sqlite(base)
-        dossier = (os.getenv(ENV_PROFILES_DIR) or "").strip()
-        fichier = (os.getenv(ENV_PROFIL_FILE) or "").strip()
-        if dossier:
-            uniques = [nom for nom in (ENV_PROFIL_FILE, ENV_PROFIL) if (os.getenv(nom) or "").strip()]
-            if uniques:
-                raise ValueError(
-                    f"{ENV_PROFILES_DIR} et {' / '.join(uniques)} sont posées ensemble. "
-                    f"Avec un dossier de profils, déplacer le document dans "
-                    f"{dossier}/<username>.json et retirer {' / '.join(uniques)} de "
-                    "l'environnement."
-                )
-            return AnnuaireDossier(pathlib.Path(dossier))
-        if (os.getenv(ENV_PROFIL) or "").strip():
+        legacy = [
+            nom
+            for nom in (ENV_PROFILES_DIR, ENV_PROFIL_FILE, ENV_PROFIL)
+            if (os.getenv(nom) or "").strip()
+        ]
+        if legacy:
             raise ValueError(
-                f"{ENV_PROFIL} n'est plus lue : un profil se déclare dans un document "
-                f'{{"{CLE_PROFIL}": "…"}}, nommé <username>{EXTENSION_PROFIL}, désigné par '
-                f"{ENV_PROFIL_FILE} ou déposé dans {ENV_PROFILES_DIR}. Retirer {ENV_PROFIL} "
-                "de l'environnement."
+                f"{' / '.join(legacy)} ne sert plus la tournée : les profils et le cache de "
+                f"scoring vivent dans la base. Poser {ENV_PROFILES_DB}, importer les documents "
+                "existants (python -m rssresume.api importer <dossier ou fichier>), puis "
+                f"retirer {' / '.join(legacy)} de l'environnement."
             )
-        if fichier:
-            return AnnuaireFichier(pathlib.Path(fichier))
         return AnnuaireVide()
 
 
 def _annuaire_sqlite(base: str) -> Annuaire:
     """La base de profils, seule source déclarée. Combinée à une autre : `ValueError`.
 
-    Même arbitrage que le dossier : pendant la migration, le dossier et la base coexistent
-    sur le disque, et servir l'un en ignorant l'autre ferait apparaître ou disparaître des
-    personnes sans un mot. Import différé : `annuaire_sqlite` dépend de ce module.
+    Pendant la migration, l'ancien dossier et la base coexistent sur le disque, et servir
+    l'un en ignorant l'autre ferait apparaître ou disparaître des personnes sans un mot.
+    Import différé : `annuaire_sqlite` dépend de ce module.
     """
     autres = [
         nom
@@ -819,84 +777,12 @@ def _annuaire_sqlite(base: str) -> Annuaire:
     return AnnuaireSqlite(pathlib.Path(base))
 
 
-class AnnuaireDossier(Annuaire):
-    """Un dossier de documents, un `{username}.json` par personne.
-
-    Relu à chaque appel, sans cache : le site peut ajouter ou modifier un profil entre
-    deux passages, et le passage du matin doit servir l'état du matin.
-    """
-
-    def __init__(self, dossier: pathlib.Path):
-        self.dossier = pathlib.Path(dossier)
-        #: Les fichiers mal nommés déjà signalés : la liste est relue plusieurs fois par
-        #: tournée, l'erreur n'a à s'écrire qu'une fois.
-        self._signales: set[str] = set()
-
-    def chemin(self, username: str) -> pathlib.Path:
-        """Où vit, ou vivra, le document de `username`. Le nom est validé d'abord."""
-        return self.dossier / f"{valider_username(username)}{EXTENSION_PROFIL}"
-
-    def usernames(self) -> list[str]:
-        """Les noms du dossier. Un fichier `.json` au nom invalide est signalé et sauté.
-
-        Sauté et non levé : un fichier mal nommé ne doit pas coûter la journée de toutes
-        les autres personnes. Signalé et non ignoré : sans un mot, il ferait disparaître
-        quelqu'un de la tournée.
-        """
-        if not self.dossier.is_dir():
-            raise ValueError(
-                f"{ENV_PROFILES_DIR} : le dossier {self.dossier} n'existe pas. Le créer et "
-                f"y déposer un <username>{EXTENSION_PROFIL} par personne."
-            )
-        noms = sorted(
-            fichier.stem
-            for fichier in self.dossier.iterdir()
-            if fichier.is_file() and fichier.suffix == EXTENSION_PROFIL
-        )
-        for nom in noms:
-            if not username_valide(nom) and nom not in self._signales:
-                self._signales.add(nom)
-                console.error(
-                    f"{ENV_PROFILES_DIR} : {self.dossier / (nom + EXTENSION_PROFIL)} ignoré, "
-                    f"« {nom} » n'est pas un nom de profil. Attendu : 2 à 32 caractères, "
-                    "minuscules, chiffres, « - » ou « _ », commençant par une lettre ou un "
-                    "chiffre. Renommer le fichier."
-                )
-        return [nom for nom in noms if username_valide(nom)]
-
-    def profil(self, username: str) -> Profil:
-        return self._lire_document(self.chemin(username))
-
-
-class AnnuaireFichier(Annuaire):
-    """L'installation à une seule personne : le document de `RSSRESUME_PROFILE_FILE`.
-
-    Son nom est celui du fichier, pour que passer ensuite au dossier de profils ne soit
-    qu'un déplacement : `input/adrien.json` tague déjà `adrien-…`, et son `id`, écrit
-    dans le fichier, le suit dans le dossier avec ses journées.
-    """
-
-    def __init__(self, fichier: pathlib.Path):
-        self.fichier = pathlib.Path(fichier)
-        if not username_valide(self.fichier.stem):
-            raise ValueError(
-                f"{ENV_PROFIL_FILE} : le nom du fichier ({self.fichier.name}) devient le nom "
-                f"du profil, et « {self.fichier.stem} » n'en est pas un valide "
-                f"({MOTIF_USERNAME.pattern}). Renommer le fichier."
-            )
-
-    def usernames(self) -> list[str]:
-        return [self.fichier.stem]
-
-    def profil(self, username: str) -> Profil:
-        return self._lire_document(self.fichier)
-
-
 class AnnuaireVide(Annuaire):
-    """Aucun document déclaré : personne à servir.
+    """Rien de déclaré : personne à servir.
 
-    Plus de profil générique servi par défaut : un digest noté contre un critère que
-    personne n'a écrit, envoyé à personne, ne coûtait que des appels.
+    Atteignable seulement quand aucune source de profils n'est posée, ce qui n'arrive plus
+    qu'aux commandes de relecture (`--journal`, `--send-only`) : la tournée exige la base
+    (`RSSRESUME_PROFILES_DB`) et la refuse explicitement avant de servir quiconque.
     """
 
     def usernames(self) -> list[str]:
@@ -904,16 +790,3 @@ class AnnuaireVide(Annuaire):
 
     def profil(self, username: str) -> Profil:
         raise ValueError(f"Profil inconnu : « {username} ». Aucun profil n'est déclaré.")
-
-
-def lister_profils(dossier: pathlib.Path) -> list[str]:
-    """Les `username` d'un dossier de profils. Raccourci public pour le site."""
-    return AnnuaireDossier(dossier).usernames()
-
-
-def charger_profil(dossier: pathlib.Path, username: str) -> Profil:
-    """Le profil de `username` dans un dossier de profils, identifiant compris.
-
-    Un document sans identifiant en reçoit un, écrit dans le fichier.
-    """
-    return AnnuaireDossier(dossier).profil(username)

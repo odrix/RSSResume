@@ -17,6 +17,7 @@ from rssresume.digest import DigestService
 from rssresume.models import WATCHLIST_MAX, WATCHLIST_MIN
 from tests.support import (
     FakeAudioGenerator,
+    FakeCacheScoring,
     FakeEmailSender,
     FakeFreshRSSClient,
     FakeScorer,
@@ -38,6 +39,7 @@ class Harness:
                 config=config,
                 freshrss_client=FakeFreshRSSClient({"Tech": articles}),
                 scorer=FakeScorer(notes),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=email,
@@ -112,6 +114,7 @@ class SansScoringTests(Harness, unittest.TestCase):
             digests = DigestService(
                 config=dataclasses.replace(make_config(tmpdir), categories=["Tech"]),
                 freshrss_client=FakeFreshRSSClient({"Tech": [make_article("item-1")]}),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=mock.Mock(summarize=mock.Mock(return_value="résumé")),
                 audio_generator=FakeAudioGenerator(),
                 email_sender=FakeEmailSender(),

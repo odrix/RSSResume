@@ -21,7 +21,6 @@ import os
 
 from rssresume import runlog
 from rssresume.annuaire_sqlite import AnnuaireSqlite, LimiteApercuAtteinte
-from rssresume.cache_scoring import CacheScoringSqlite
 from rssresume.config import AppConfig
 from rssresume.digest import SCORING_EXCERPT_LENGTH
 from rssresume.external.freshrss import FreshRSSClient
@@ -38,9 +37,9 @@ class ServiceApercu:
 
     `config` est celle de l'installation (sans personne servie) ; la saisie soumise
     est appliquée par-dessus via `AppConfig.pour`, exactement comme le serait le
-    document enregistré. `freshrss` et `cache_scoring` sont injectés pour les tests ;
-    sans eux, le vrai client FreshRSS (articles lus compris) et le cache de la base
-    des profils.
+    document enregistré. `freshrss` est injecté pour les tests ; sans lui, le vrai
+    client FreshRSS (articles lus compris). Le cache de scoring est toujours celui de
+    la base des profils, injecté au constructeur.
     """
 
     def __init__(
@@ -49,8 +48,8 @@ class ServiceApercu:
         annuaire: AnnuaireSqlite,
         scorer: ScorerProtocol | None,
         limite_jour: int,
+        cache_scoring: ScoringCacheProtocol,
         freshrss: FreshRSSClientProtocol | None = None,
-        cache_scoring: ScoringCacheProtocol | None = None,
     ):
         self._config = config
         self._annuaire = annuaire
@@ -96,7 +95,7 @@ class ServiceApercu:
             config = self._config.pour(Lecteur(username, profil))
 
             client = self._freshrss or FreshRSSClient(self._config, include_read=True)
-            cache = self._cache_scoring or CacheScoringSqlite(self._annuaire.chemin)
+            cache = self._cache_scoring
             empreinte = (
                 self.scorer.scoring_fingerprint(profil.texte, profil.axes) if self.scorer else None
             )

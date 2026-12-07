@@ -1090,7 +1090,7 @@ Le profil est **injectable de l'extérieur**, dans cet ordre de priorité :
 | Source | Usage |
 | --- | --- |
 | argument explicite (`score_articles(..., profil=…)`, `AppConfig.profil`) | appel programmatique, tests |
-| `RSSRESUME_PROFILE_FILE` / `RSSRESUME_PROFILES_DIR` | le document, tenu hors du dépôt : `input/`, gitignoré, ou le volume |
+| `RSSRESUME_PROFILE_FILE` / `RSSRESUME_PROFILES_DIR` | le document, tenu hors du dépôt, pour un appel programmatique hors tournée ; **la tournée exige la base** (`RSSRESUME_PROFILES_DB`) |
 | `DEFAULT_PROFIL` | le profil générique du dépôt, pour un appel qui n'en passe aucun ; jamais servi par la tournée |
 
 `RSSRESUME_PROFILE`, le profil en clair sur une ligne, n'est plus lue : un profil sans document
@@ -1131,16 +1131,21 @@ d'eux et charger une personne, et des sous-classes qui ne disent que la source.
 | `Annuaire.depuis_env()` choisit | Quand | Profils |
 | --- | --- | --- |
 | `AnnuaireSqlite` | `RSSRESUME_PROFILES_DB`, exclusive de tout le reste | une ligne par personne, éditée par l'API |
-| `AnnuaireDossier` | `RSSRESUME_PROFILES_DIR` | un `{username}.json` par personne |
-| `AnnuaireFichier` | `RSSRESUME_PROFILE_FILE` seule | ce document, nommé d'après son fichier |
-| `AnnuaireVide` | rien de déclaré | personne : ni lecture FreshRSS, ni résumé, ni marquage |
+| `AnnuaireVide` | rien de déclaré | personne : atteignable seulement par les relectures (`--journal`, `--send-only`) |
 
-Le dossier **et** une variable à profil unique posées ensemble lèvent au lancement : servir l'un
-en ignorant l'autre ferait disparaître ou apparaître une personne sans que rien ne le dise. Le
-`username`, le nom du fichier, suit `^[a-z0-9][a-z0-9_-]{1,31}$`, parce qu'il nomme un
-répertoire et préfixe des labels ; un `.json` mal nommé est signalé (`console.error`, une fois)
-et sauté, sans coûter la journée des autres. Les documents, eux, sont lus au moment de servir
-leur personne : un document fautif ne coûte que sa journée.
+`RSSRESUME_PROFILES_DB` est **obligatoire pour la tournée** : c'est la base qui porte le
+[cache de scoring](#le-cache-de-scoring), et sans elle chaque passage renoterait tous les
+articles sans persistance. `cli.main` la refuse explicitement avant tout assemblage
+(message nommant la variable et `python -m rssresume.api importer <dossier>`, code 2) ;
+les commandes de relecture (`--journal`, `--send-only`) ne la demandent pas. Les anciennes
+variables — `RSSRESUME_PROFILES_DIR` (dossier de `{username}.json`), `RSSRESUME_PROFILE_FILE`
+(document unique), `RSSRESUME_PROFILE` (profil en clair) — posées sans la base lèvent au
+lancement avec la commande qui migre ; posées avec, elles lèvent aussi (état transitoire
+d'une migration, qui doit se voir au déploiement).
+
+Le `username` suit `^[a-z0-9][a-z0-9_-]{1,31}$`, parce qu'il préfixe des labels et se tape
+dans `--profil`. Les documents, eux, sont lus au moment de servir leur personne : un
+document fautif en base ne coûte que sa journée.
 
 Une personne a deux noms, qui ne servent pas à la même chose :
 
@@ -1150,16 +1155,12 @@ Une personne a deux noms, qui ne servent pas à la même chose :
 | `id` | un UUID, clé `id` du document | le répertoire de sortie `output/<id>/` |
 
 La sortie suit l'`id` pour que renommer quelqu'un ne le sépare pas de ses journées, et pour que
-l'API, qui rangera les profils en base sous la même clé, désigne les mêmes répertoires.
+l'API, qui range les profils en base sous la même clé, désigne les mêmes répertoires.
 `profil_depuis_dict` valide l'`id` quand il est présent (UUID canonique en minuscules) ;
-`nouvel_id()` en produit un. Un document du dossier qui n'en a pas en reçoit un, **écrit dans le
-fichier** (JSON indenté, clés conservées, une ligne de log) : généré à chaque passage, il
-changerait chaque matin. D'où deux règles, appliquées profil par profil :
-
-- un document en texte brut ne peut pas porter d'`id` : ce profil échoue, avec un message qui
-  demande de le convertir en JSON ;
-- deux documents au même `id` échouent tous les deux (`Annuaire.lecteur`) : servir l'un
-  écrirait dans le répertoire de l'autre.
+`nouvel_id()` en produit un, écrit dans la base à la création : généré à chaque passage, il
+changerait chaque matin. La clé primaire de la table `profils` fait qu'un second profil au
+même `id` est refusé à l'écriture (`ProfilDejaPris`), et `Annuaire.lecteur` refuse aussi deux
+personnes au même `id` : servir l'une écrirait dans le répertoire de l'autre.
 
 `AppConfig.from_env()` reste la configuration de l'installation ; `AppConfig.pour(lecteur)` y
 applique une personne, profil, stack, prénom, destinataires, et fait descendre la sortie à
@@ -1247,15 +1248,12 @@ l'installation (`AppConfig.catalogue`), que `pour` conserve pour chaque personne
 | Situation | Comportement |
 | --- | --- |
 | base, catalogue non vide | catalogue appliqué |
-| pas de base, ou table vide, **un seul** profil | tout servi à tout le monde, avertissement à chaque tournée |
-| pas de base, ou table vide, **deux profils ou plus** | `ValueError` avant toute lecture : la tournée refuse de démarrer (`cli.main` : message, code 2) |
+| base, table vide, **un seul** profil | tout servi à tout le monde, avertissement à chaque tournée |
+| base, table vide, **deux profils ou plus** | `ValueError` avant toute lecture : la tournée refuse de démarrer (`cli.main` : message, code 2) |
 
-Le message dit quoi faire selon la source des profils (`Annuaire.remede_sans_catalogue`, que
-`AnnuaireSqlite` redéfinit) : en base, `importer-catalogue` ; avec un dossier ou un document
-unique, il n'y a nulle part où ranger un catalogue, c'est une décision, pas un oubli, donc
-passer d'abord à la base (`RSSRESUME_PROFILES_DB`, `python -m rssresume.api importer <dossier>`,
-retirer `RSSRESUME_PROFILES_DIR`), puis importer le catalogue. Une installation en mode dossier à
-plusieurs profils ne tourne plus tant que cette migration n'est pas faite.
+Sans base, la tournée ne démarre de toute façon pas (`RSSRESUME_PROFILES_DB` obligatoire). Le
+message dit quoi faire (`Annuaire.remede_sans_catalogue`) : importer le catalogue dans la base
+(`python -m rssresume.api importer-catalogue <fichier.json>`).
 
 Une ligne de la table corrompue à la main lève aussi au lancement.
 
@@ -1352,9 +1350,11 @@ sur le disque, et un import du document d'origine la recrée sous le même `id`.
   L'import se rejoue donc sans effet ;
 - un fichier fautif ou mal nommé est compté en erreur (code de sortie 1), les suivants importés.
 
-La base est exclusive de `RSSRESUME_PROFILES_DIR` : les deux posées ensemble font échouer le
-lancement, pour qu'une migration à moitié faite se voie au déploiement. Tant que l'import n'a pas
-eu lieu, la base est vide et la tournée ne sert personne.
+La base est obligatoire pour la tournée et exclusive de `RSSRESUME_PROFILES_DIR` /
+`RSSRESUME_PROFILE_FILE` : sans la base, la commande de tournée échoue au lancement ; posées
+avec, les deux anciennes variables font aussi échouer le lancement, pour qu'une migration à
+moitié faite se voie au déploiement. Tant que l'import n'a pas eu lieu, la base est vide et
+la tournée ne sert personne.
 
 ### Le serveur
 
@@ -1449,8 +1449,11 @@ que ce soit : l'ancienne ligne reste en base, simplement inatteignable.
 libellés `score-NN` / `theme-<x>` / `scoring-<hash>` ne sont pas migrés ni relus) ; ils restent
 dans FreshRSS, inertes.
 
-Sans `RSSRESUME_PROFILES_DB` (mode dossier de profils), aucun cache n'est injecté :
-chaque passage renote tout, et plus aucun tag de scoring n'est posé dans FreshRSS.
+`RSSRESUME_PROFILES_DB` est obligatoire pour la tournée : sans elle, la commande échoue au
+lancement (`cli.main`, code 2) et `DigestService` ne se construit même pas sans cache injecté.
+Le cache est donc toujours présent. À la migration dossier → base
+(`python -m rssresume.api importer <dossier>`), une journée est renotée une fois, environ
+0,004 $ par profil ; ensuite chaque relance est gratuite en scoring.
 `--no-tags` et `--dry-run` n'écrivent rien dans la base.
 
 La clé `axes` porte de 3 à 6 rubriques `{slug, libelle, description}`. Chaque slug devient

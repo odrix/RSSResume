@@ -40,9 +40,10 @@ def build_service(
     décliné au nom de la personne servie, pour qu'elle tague sous son préfixe tout en
     relisant les articles que la tournée a déjà lus.
 
-    Le cache de scoring vit dans la base des profils (`RSSRESUME_PROFILES_DB`) : sans
-    elle, mode dossier, aucun cache persistant n'est injecté, chaque passage renote
-    tout, et plus aucun tag de scoring n'est posé dans FreshRSS.
+    Le cache de scoring vit dans la base des profils (`RSSRESUME_PROFILES_DB`), table
+    `scores` : elle est obligatoire pour la tournée, et c'est ici qu'elle est exigée.
+    Sans elle, chaque passage renoterait tous les articles sans persistance : d'où le
+    refus explicite, avec la commande qui migre un dossier existant.
     """
     if freshrss_client is None:
         freshrss_client = FreshRSSClient(config, include_read=include_read)
@@ -50,7 +51,13 @@ def build_service(
         freshrss_client = freshrss_client.pour(config.username)
 
     chemin_db = (os.getenv(ENV_PROFILES_DB) or "").strip()
-    cache_scoring = CacheScoringSqlite(pathlib.Path(chemin_db)) if chemin_db else None
+    if not chemin_db:
+        raise ValueError(
+            f"{ENV_PROFILES_DB} est obligatoire : le cache de scoring y vit, et sans elle "
+            "chaque passage renoterait tous les articles. Migrer d'abord : "
+            "python -m rssresume.api importer <dossier ou fichier> (voir README)."
+        )
+    cache_scoring = CacheScoringSqlite(pathlib.Path(chemin_db))
 
     return DigestService(
         config=config,
@@ -312,6 +319,17 @@ def main(argv: list[str] | None = None) -> int:
             console.error("--send-only n'a rien à faire avec --dry-run ni --no-email.")
             return 2
         return _par_profil(config, annuaire, cibles, lambda profil: send_only(profil, day))
+
+    # La base des profils est obligatoire pour la tournée : c'est elle qui porte le cache
+    # de scoring. Les commandes de relecture sont passées au-dessus, elles n'en ont pas
+    # besoin ; une tournée sans base renoterait chaque article à chaque passage.
+    if not (os.getenv(ENV_PROFILES_DB) or "").strip():
+        console.error(
+            f"Tournée : {ENV_PROFILES_DB} est obligatoire : le cache de scoring y vit, et "
+            "sans elle chaque passage renoterait tous les articles. Migrer d'abord : "
+            "python -m rssresume.api importer <dossier ou fichier> (voir README)."
+        )
+        return 2
 
     if args.include_read:
         console.log("Articles déjà lus : inclus (--include-read)")

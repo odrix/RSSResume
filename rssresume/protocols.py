@@ -30,8 +30,8 @@ class ScoringCacheProtocol(Protocol):
 
     La clé est le couple (item_id, empreinte) : deux profils au texte identique ont la
     même empreinte, donc partagent la même note, sans mutualisation par gabarit. L'angle
-    est persisté avec la note. `None` côté service : pas de cache persistant, chaque
-    passage renote.
+    est persisté avec la note. Toujours injecté : la base des profils est obligatoire,
+    il n'y a plus de cas « pas de cache ».
     """
 
     def note(self, item_id: str, empreinte: str) -> Note | None:

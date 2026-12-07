@@ -15,7 +15,7 @@ from rssresume.digest import DigestService
 from rssresume.llm.openai import OpenAIProvider
 from rssresume.models import Article, Note
 from rssresume.llm.providers import Settings, Voice
-from tests.support import FakeEmailSender, FakeFreshRSSClient, FakeScorer, make_config
+from tests.support import FakeCacheScoring, FakeEmailSender, FakeFreshRSSClient, FakeScorer, make_config
 
 DAY = dt.date(2026, 8, 26)
 
@@ -493,6 +493,7 @@ class PipelineTests(unittest.TestCase):
                 config=config,
                 freshrss_client=FakeFreshRSSClient(articles_by_category),
                 scorer=FakeScorer(side_effect=self._fake_scoring),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=mock.Mock(summarize=self._fake_summary),
                 audio_generator=AudioGenerator(voix),
                 email_sender=FakeEmailSender(),
@@ -641,6 +642,7 @@ class CertfrJournalTests(unittest.TestCase):
                 config=config,
                 freshrss_client=FakeFreshRSSClient({self.CATEGORIE: articles}),
                 scorer=FakeScorer(),
+                cache_scoring=FakeCacheScoring(),
                 summary_generator=mock.Mock(),
                 audio_generator=mock.Mock(),
                 email_sender=FakeEmailSender(),
