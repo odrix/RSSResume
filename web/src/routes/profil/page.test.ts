@@ -334,9 +334,35 @@ describe('page Mon profil', () => {
 			gabaritApplique: { metier: 'rssi', libelle: 'RSSI', categories: false }
 		});
 		expect(html).toContain('texte, régime et rubriques ; vos catégories ne changent pas.');
-		expect(html).not.toContain('rubriques et catégories');
-		expect(html).toContain('Remplace le texte, le régime de sécurité, les rubriques par ceux');
+		expect(html).not.toContain('rubriques et catégories de tout votre profil');
+		expect(html).toContain('les rubriques de tout votre profil sont remplacés');
 		expect(champs(html, 'categories_editees')).toEqual([]);
+	});
+
+	it("met en garde sur le gabarit : remise à zéro, rien d'écrasé avant « Enregistrer »", () => {
+		const html = rendre({ gabarits: [{ metier: 'rssi', libelle: 'RSSI', profil: 'RSSI.' }] });
+		const repartir = html.slice(html.indexOf('Repartir d'));
+		expect(repartir).toContain('remise à zéro');
+		expect(repartir).toContain('comme si vous recommenciez votre inscription de zéro');
+		expect(repartir).toContain("Tant que vous n'avez pas cliqué sur « Enregistrer », rien n'est écrasé");
+	});
+
+	it('présente le bouton Aperçu avec sa limite de 5 aperçus par jour', () => {
+		const html = rendre({});
+		expect(html).toContain('sans rien enregistrer');
+		expect(html).toContain('5 aperçus maximum par jour');
+	});
+
+	it('affiche « Résumer du jour » seulement quand la liste des résumés est vide', () => {
+		expect(rendre({ aAucunResume: true })).toContain('Résumer du jour</button>');
+		expect(rendre({ aAucunResume: true })).toMatch(/formaction="\/profil\?\/redigest"/);
+		expect(rendre({ aAucunResume: false })).not.toContain('Résumer du jour');
+		expect(rendre({})).not.toContain('Résumer du jour');
+	});
+
+	it('confirme le lancement du résumé du jour après l\'action redigest', () => {
+		const html = rendre({}, { redigest: { date: '2026-11-22' } });
+		expect(html).toContain('Le résumé du 2026-11-22 est en cours de génération');
 	});
 });
 
@@ -422,6 +448,53 @@ describe('bloc aperçu de la veille', () => {
 
 const etat = vi.hoisted(() => ({ env: null as unknown }));
 vi.mock('#lib/server/contexte.js', () => ({ contexte: () => etat.env }));
+
+describe('action redigest, un seul lancement', () => {
+
+	function requeteRedigest(utilisateur: unknown) {
+		return {
+			locals: { utilisateur },
+			request: new Request('https://site.test/profil?/redigest', { method: 'POST' }),
+			url: new URL('https://site.test/profil')
+		} as never;
+	}
+
+	it('lance le résumé du jour quand la liste est vide, et le refuse (409) quand elle ne l’est plus', async () => {
+		const env = monter();
+		etat.env = env;
+		const { actions } = await import('./+page.server.js');
+		const utilisateur = await env.creerConfirme('moi@example.com', 'moi');
+		// Le profil doit exister côté fausse API pour que `redigester` accepte.
+		env.fausseApi.profils.set('moi', {
+			id: '3f2b8c1e-7d4a-4e9b-a0c5-1b2d3e4f5a6b',
+			username: 'moi',
+			profil: 'Développeuse back-end.',
+			stack: [],
+			email: ['moi@example.com'],
+			prenom: '',
+			securite: 'exploitant',
+			gabarit: null,
+			desactive: false,
+			modifie_le: '2026-11-23T07:00:00+00:00'
+		});
+
+		// Aucun résumé : le re-digest est lancé.
+		const lance = (await actions.redigest(requeteRedigest(utilisateur))) as { redigest: { date: string } };
+		expect(lance.redigest.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		expect(env.fausseApi.redigests).toHaveLength(1);
+		expect(env.fausseApi.redigests[0]).toMatchObject({ username: 'moi', envoyer: true });
+
+		// Un résumé existe désormais : refus 409, aucun nouvel appel à l'API.
+		env.fausseApi.journees.set('moi', [{ date: '2026-11-22', audios: [] }]);
+		const refus = (await actions.redigest(requeteRedigest(utilisateur))) as {
+			status: number;
+			data: { message: string };
+		};
+		expect(refus.status).toBe(409);
+		expect(refus.data.message).toContain('déjà reçu un résumé');
+		expect(env.fausseApi.redigests).toHaveLength(1);
+	});
+});
 
 describe('action enregistrer, la vérification du gabarit', () => {
 	function requete(utilisateur: unknown, donnees: FormData) {

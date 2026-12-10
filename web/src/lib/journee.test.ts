@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
 	categoriesTriees,
+	hierUtc,
 	paragraphes,
 	triNaturel,
 	urlSure,
 	type ContenuJournee
 } from './journee.js';
+
+describe('hierUtc', () => {
+	it('donne la veille en AAAA-MM-JJ, en UTC', () => {
+		expect(hierUtc(new Date('2026-11-23T10:00:00Z'))).toBe('2026-11-22');
+	});
+
+	it('traverse les mois et les années sans perdre un jour', () => {
+		expect(hierUtc(new Date('2026-03-01T00:30:00Z'))).toBe('2026-02-28');
+		expect(hierUtc(new Date('2028-03-01T00:30:00Z'))).toBe('2028-02-29');
+		expect(hierUtc(new Date('2026-01-01T23:00:00Z'))).toBe('2025-12-31');
+	});
+});
 
 describe('urlSure', () => {
 	it('urlSure ne garde que http(s)', () => {

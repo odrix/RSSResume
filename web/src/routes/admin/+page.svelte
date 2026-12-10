@@ -467,7 +467,8 @@
 		color: var(--attenue);
 	}
 
-	/* Boutons d'action en « outlined » : bordure et texte colorés, fond surface. */
+	/* Boutons d'action en « outlined » : bordure et texte colorés, fond surface.
+	 * Même police et même graisse que les autres boutons ; le survol assombrit le fond. */
 	.suppression button {
 		cursor: pointer;
 		background: var(--surface);
@@ -475,6 +476,10 @@
 		font: 900 1rem/1 Arial, Helvetica, sans-serif;
 		padding: 0.75rem 1rem;
 		text-transform: uppercase;
+	}
+
+	.suppression button:hover {
+		background: var(--fond);
 	}
 
 	.suppression .danger {
@@ -503,6 +508,10 @@
 		padding: 0.75rem 1rem;
 		text-transform: uppercase;
 		margin-left: 0.5rem;
+	}
+
+	button.redigest:hover {
+		background: var(--fond);
 	}
 
 	.fond-modale {
@@ -556,6 +565,14 @@
 		font: 900 1rem/1 Arial, Helvetica, sans-serif;
 		padding: 0.75rem 1rem;
 		text-transform: uppercase;
+	}
+
+	.boutons-modale button:hover {
+		background: var(--fond);
+	}
+
+	.boutons-modale .valider:hover {
+		background: var(--attenue);
 	}
 
 	.boutons-modale .valider {
