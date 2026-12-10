@@ -334,9 +334,35 @@ describe('page Mon profil', () => {
 			gabaritApplique: { metier: 'rssi', libelle: 'RSSI', categories: false }
 		});
 		expect(html).toContain('texte, régime et rubriques ; vos catégories ne changent pas.');
-		expect(html).not.toContain('rubriques et catégories');
-		expect(html).toContain('Remplace le texte, le régime de sécurité, les rubriques par ceux');
+		expect(html).not.toContain('rubriques et catégories de tout votre profil');
+		expect(html).toContain('les rubriques de tout votre profil sont remplacés');
 		expect(champs(html, 'categories_editees')).toEqual([]);
+	});
+
+	it("met en garde sur le gabarit : remise à zéro, rien d'écrasé avant « Enregistrer »", () => {
+		const html = rendre({ gabarits: [{ metier: 'rssi', libelle: 'RSSI', profil: 'RSSI.' }] });
+		const repartir = html.slice(html.indexOf('Repartir d'));
+		expect(repartir).toContain('remise à zéro');
+		expect(repartir).toContain('comme si vous recommenciez votre inscription de zéro');
+		expect(repartir).toContain("Tant que vous n'avez pas cliqué sur « Enregistrer », rien n'est écrasé");
+	});
+
+	it('présente le bouton Aperçu avec sa limite de 5 aperçus par jour', () => {
+		const html = rendre({});
+		expect(html).toContain('sans rien enregistrer');
+		expect(html).toContain('5 aperçus maximum par jour');
+	});
+
+	it('affiche « Résumer du jour » seulement quand la liste des résumés est vide', () => {
+		expect(rendre({ aAucunResume: true })).toContain('>Résumer du jour</button>');
+		expect(rendre({ aAucunResume: true })).toMatch(/formaction="\/profil\?\/redigest"/);
+		expect(rendre({ aAucunResume: false })).not.toContain('Résumer du jour');
+		expect(rendre({})).not.toContain('Résumer du jour');
+	});
+
+	it('confirme le lancement du résumé du jour après l\'action redigest', () => {
+		const html = rendre({}, { redigest: { date: '2026-11-22' } });
+		expect(html).toContain('Le résumé du 2026-11-22 est en cours de génération');
 	});
 });
 

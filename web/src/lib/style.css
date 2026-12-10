@@ -13,6 +13,7 @@
 	--bleu-noir: #111827;
 	--erreur: #9d2118;
 	--erreur-fond: #f6d9d5;
+	--danger: #ea580c;
 	--succes: #315e36;
 	--succes-fond: #dfeadf;
 	--rayon: 0;
@@ -760,6 +761,7 @@ th {
 	--bleu-noir: #001f3f;
 	--erreur: #b3261e;
 	--erreur-fond: #fce9e7;
+	--danger: #ea580c;
 	--succes: #1e7e34;
 	--succes-fond: #e6f4ea;
 	--rayon: 10px;

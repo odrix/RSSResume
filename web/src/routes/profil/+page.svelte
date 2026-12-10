@@ -124,6 +124,11 @@
 		{/if}
 	</p>
 {/if}
+{#if form && 'redigest' in form && form.redigest}
+	<p class="message succes" role="status">
+		Le résumé du {form.redigest.date} est en cours de génération : il vous sera envoyé par email.
+	</p>
+{/if}
 {#if form && 'message' in form}
 	<p class="message erreur" role="alert">
 		{#if champRefuse}
@@ -238,17 +243,18 @@
 			<li><strong>Ce que je veux suivre</strong>, les sujets qui vous font agir ou décider.</li>
 			<li><strong>Ce qui ne m'intéresse pas</strong>, ce qui encombre sans rien vous apprendre.</li>
 		</ul>
-		<p class="aide">
-			À ne pas confondre avec les rubriques du résumé plus bas : ce texte guide la notation et la
-			rédaction des résumés, les rubriques ne servent qu'à ranger les articles retenus dans l'ordre
-			de lecture.
-		</p>
 		{#if exemple}
 			<details class="exemple">
 				<summary class="aide">Exemple : le gabarit « {exemple.libelle} »</summary>
 				<p class="aide">{exemple.profil}</p>
 			</details>
 		{/if}
+		<p class="aide">
+			À ne pas confondre avec les rubriques du résumé plus bas : ce texte guide la notation et la
+			rédaction des résumés, les rubriques ne servent qu'à ranger les articles retenus dans l'ordre
+			de lecture.
+		</p>
+		<h3 class="sous-titre">Votre texte, ci-dessous :</h3>
 		<textarea
 			id="profil"
 			name="profil"
@@ -419,19 +425,27 @@
 			Aperçu
 		</button>
 		<span class="aide-apercu">
-			L'aperçu vous montre les articles de la veille retenus<br />
-			pour faire votre résumé, selon votre profil.
+			L'aperçu simule la veille avec votre saisie en cours, sans rien enregistrer :<br />
+			voici les articles qui seraient retenus pour votre résumé, selon votre profil.<br />
+			5 aperçus maximum par jour.
 		</span>
+		{#if data.aAucunResume}
+			<button type="submit" formaction="/profil?/redigest" class="secondaire resumer-jour">
+				Résumer du jour
+			</button>
+		{/if}
 	</div>
 </form>
 
 {#if data.gabarits.length}
 	<form method="GET" action="/profil" class="carte repartir">
-		<label for="gabarit">Repartir d'un gabarit</label>
+		<label for="gabarit"><strong>Repartir d'un gabarit</strong></label>
 		<span class="aide">
-			Remplace le texte, le régime de sécurité, les rubriques{#if categoriesProposees.length} et les
-				catégories{/if} par ceux d'un métier ; votre stack, vos adresses et votre prénom restent. Rien
-			n'est enregistré avant « Enregistrer ».
+			Attention, c'est une remise à zéro : le texte, le régime de sécurité, les rubriques
+			{#if categoriesProposees.length}et les catégories{/if} de tout votre profil sont remplacés par
+			ceux du gabarit choisi, comme si vous recommenciez votre inscription de zéro. Seuls votre
+			prénom, votre stack et vos adresses de réception sont conservés. Tant que vous n'avez pas
+			cliqué sur « Enregistrer », rien n'est écrasé : votre profil actuel reste en place.
 		</span>
 		<div class="ligne">
 			<select id="gabarit" name="gabarit">
@@ -563,9 +577,25 @@
 		cursor: wait;
 	}
 
+	/* Cadre orange et espace marqué : repartir d'un gabarit remet tout le profil à zéro. */
 	.repartir {
 		display: grid;
 		gap: 0.3rem;
+		margin-top: 2.5rem;
+		border: 3px solid var(--danger, #ea580c);
+	}
+
+	.repartir label {
+		color: var(--danger, #ea580c);
+	}
+
+	.sous-titre {
+		margin: 0.4rem 0 0;
+		font-size: 0.9rem;
+	}
+
+	.actions .resumer-jour {
+		margin-left: auto;
 	}
 
 	.repartir .ligne {

@@ -61,6 +61,16 @@ export function dateLisible(iso: string): string {
 	return texte.charAt(0).toUpperCase() + texte.slice(1);
 }
 
+/** « Hier » en AAAA-MM-JJ, en UTC comme toutes les dates du site : c'est la journée que
+ * « Résumer du jour » relance. Le jour UTC est diminué d'un, pas l'instant, pour que
+ * minuit ne fasse pas sauter deux jours. */
+export function hierUtc(maintenant: Date = new Date()): string {
+	const hier = new Date(
+		Date.UTC(maintenant.getUTCFullYear(), maintenant.getUTCMonth(), maintenant.getUTCDate() - 1)
+	);
+	return hier.toISOString().slice(0, 10);
+}
+
 /** L'URL si elle mène à une page web, `null` sinon.
  *
  * Svelte échappe le texte d'un attribut, pas son sens : un `href="javascript:…"` reste
