@@ -264,7 +264,7 @@ button,
 
 button:hover,
 .bouton:hover {
-	background: var(--bouton-survol, var(--accent-foncé));
+	box-shadow: 5px 5px 0 #5f72a0;
 	transform: translate(-1px, -1px);
 }
 
@@ -276,7 +276,7 @@ button.secondaire,
 
 button.secondaire:hover,
 .bouton.secondaire:hover {
-	background: var(--fond);
+	box-shadow: 5px 5px 0 #5f72a0;
 }
 
 button.lien {

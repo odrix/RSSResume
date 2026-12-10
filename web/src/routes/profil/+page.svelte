@@ -261,7 +261,7 @@
 			rédaction des résumés, les rubriques ne servent qu'à ranger les articles retenus dans l'ordre
 			de lecture.
 		</p>
-		<h3 class="sous-titre">Votre texte, ci-dessous :</h3>
+		<h3 class="sous-titre">mon profil</h3>
 		<textarea
 			id="profil"
 			name="profil"
@@ -590,16 +590,24 @@
 		cursor: wait;
 	}
 
-	/* Cadre orange et espace marqué : repartir d'un gabarit remet tout le profil à zéro. */
+	/* Cadre orange et espace marqué : repartir d'un gabarit remet tout le profil à zéro.
+	   Ombre orange deux teintes plus foncé que la bordure. */
 	.repartir {
 		display: grid;
 		gap: 0.3rem;
 		margin-top: 2.5rem;
 		border: 3px solid var(--danger, #ea580c);
+		box-shadow: 7px 7px 0 #9a3412;
 	}
 
 	.repartir label {
 		color: var(--danger, #ea580c);
+	}
+
+	/* Le bouton « Pré-remplir » reprend l'orange de la bordure. */
+	.repartir button {
+		background: var(--danger, #ea580c);
+		color: #fff;
 	}
 
 	.sous-titre {
