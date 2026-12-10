@@ -370,9 +370,6 @@
 		align-items: center;
 		gap: 0.55rem;
 		min-height: 3rem;
-		font-size: 1.05rem;
-		font-family: Impact, 'Arial Black', Arial, sans-serif;
-		text-transform: uppercase;
 	}
 
 	.icone-lecture {
@@ -391,13 +388,18 @@
 		justify-content: center;
 		align-items: center;
 		min-height: 2.45rem;
-		border: 3px solid var(--bord);
+		border: 3px solid var(--bouton-bord, var(--bord));
 		background: var(--surface);
-		box-shadow: 5px 5px 0 var(--bord);
-		font-family: Impact, 'Arial Black', Arial, sans-serif;
-		font-size: 1rem;
+		box-shadow: 5px 5px 0 var(--bouton-ombre, var(--bord));
+		font: 900 1rem/1 Arial, Helvetica, sans-serif;
+		color: var(--texte);
 		text-decoration: none;
 		text-transform: uppercase;
+	}
+
+	.resume-secondaire:hover {
+		background: var(--fond);
+		transform: translate(-1px, -1px);
 	}
 
 	.resume-secondaire.seul {
@@ -420,12 +422,14 @@
 		display: block;
 		margin: 1.5rem auto;
 		padding: 0.8rem 2.2rem;
-		border: 3px solid var(--bord);
+		border: 3px solid var(--bouton-bord, var(--bord));
 		background: var(--surface);
-		box-shadow: 5px 5px 0 var(--bord);
-		font-family: Impact, 'Arial Black', Arial, sans-serif;
-		font-size: 1.05rem;
-		text-transform: uppercase;
+		color: var(--texte);
+		box-shadow: 5px 5px 0 var(--bouton-ombre, var(--bord));
+	}
+
+	.charger-plus:hover {
+		background: var(--fond);
 	}
 
 	@media (max-width: 1100px) {

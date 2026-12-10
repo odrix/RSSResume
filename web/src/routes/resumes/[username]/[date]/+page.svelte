@@ -27,7 +27,7 @@
 	<title>{titre}, RSSResume</title>
 </svelte:head>
 
-<p class="retour"><a class="bouton bouton-secondaire" href="/resumes/{encodeURIComponent(data.username)}">← {data.proprietaire ? 'Mes résumés' : `Résumés de ${data.username}`}</a></p>
+<p class="retour"><a href="/resumes/{encodeURIComponent(data.username)}">← {data.proprietaire ? 'Mes résumés' : `Résumés de ${data.username}`}</a></p>
 
 <header class="titre-page">
 	<p class="eyebrow">Lecture · veille textuelle</p>

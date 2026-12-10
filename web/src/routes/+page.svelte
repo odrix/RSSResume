@@ -55,7 +55,7 @@
 		</p>
 		<div class="actions">
 			<a class="bouton" href="/inscription">Créer un compte</a>
-			<a class="bouton bouton-secondaire" href="/connexion">Se connecter</a>
+			<a class="bouton secondaire" href="/connexion">Se connecter</a>
 		</div>
 	</div>
 </section>
@@ -127,11 +127,6 @@
 		flex-wrap: wrap;
 		gap: 1rem;
 		margin-top: 1.5rem;
-	}
-
-	.bouton-secondaire {
-		background: var(--surface);
-		color: var(--texte);
 	}
 
 	@media (max-width: 520px) {
