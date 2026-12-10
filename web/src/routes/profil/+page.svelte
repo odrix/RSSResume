@@ -604,10 +604,14 @@
 		color: var(--danger, #ea580c);
 	}
 
-	/* Le bouton « Pré-remplir » reprend l'orange de la bordure. */
+	/* Le bouton « Pré-remplir » reprend l'orange de la bordure, ombre de survol assortie. */
 	.repartir button {
 		background: var(--danger, #ea580c);
 		color: #fff;
+	}
+
+	.repartir button:hover {
+		box-shadow: 5px 5px 0 #943412;
 	}
 
 	.sous-titre {

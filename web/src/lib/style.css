@@ -264,7 +264,7 @@ button,
 
 button:hover,
 .bouton:hover {
-	box-shadow: 5px 5px 0 #5f72a0;
+	box-shadow: 5px 5px 0 #754a33;
 	transform: translate(-1px, -1px);
 }
 
