@@ -57,6 +57,10 @@
 	 * et les deux boutons sont désactivés, le temps que la page revienne avec le résultat. */
 	let apercuEnCours = $state(false);
 
+	/** Vrai quand le formulaire part vers « Résumer du jour » : le bouton est désactivé
+	 * pendant l'envoi, un seul lancement. */
+	let redigestEnCours = $state(false);
+
 	/** Vrai en régime « aucun » quand seules les catégories 1 et 2 (alertes de sécurité,
 	 *  exclues de la journée dans ce régime) sont cochées : le digest serait vide. Dès qu'une
 	 *  autre catégorie est cochée, plus d'avertissement. */
@@ -209,8 +213,11 @@
 		// Le submit a déjà lieu quand ce handler tourne : désactiver les boutons ici
 		// n'annule pas l'envoi. Posé sur le formulaire plutôt que sur le clic du bouton,
 		// qui désactiverait le bouton avant la soumission et l'annulerait.
-		if ((e.submitter as HTMLButtonElement | null)?.formAction?.includes('/apercu')) {
+		const action = (e.submitter as HTMLButtonElement | null)?.formAction ?? '';
+		if (action.includes('/apercu')) {
 			apercuEnCours = true;
+		} else if (action.includes('/redigest')) {
+			redigestEnCours = true;
 		}
 	}}
 >
@@ -430,7 +437,13 @@
 			5 aperçus maximum par jour.
 		</span>
 		{#if data.aAucunResume}
-			<button type="submit" formaction="/profil?/redigest" class="secondaire resumer-jour">
+			<button
+				type="submit"
+				formaction="/profil?/redigest"
+				class="secondaire resumer-jour"
+				disabled={redigestEnCours}
+			>
+				{#if redigestEnCours}<span class="spinner" aria-hidden="true"></span>{/if}
 				Résumer du jour
 			</button>
 		{/if}
