@@ -479,6 +479,14 @@
 		gap: 0.3rem;
 	}
 
+	/* Items de grilles : sans `min-width: 0`, un contenu large (textarea, boutons)
+	   élargit la piste au-delà de la carte et tout déborde. */
+	.champ > *,
+	.bloc > *,
+	.apercu > * {
+		min-width: 0;
+	}
+
 	.apercu {
 		display: grid;
 		gap: 0.5rem;
@@ -544,13 +552,16 @@
 
 	.axe-ligne {
 		display: grid;
-		grid-template-columns: 1fr 2fr;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
 		gap: 0.5rem;
 	}
 
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
+		column-gap: 0.5rem;
+		row-gap: 0.75rem;
 	}
 
 	.actions .espace-actions {
@@ -642,7 +653,12 @@
 
 	@media (max-width: 32rem) {
 		.axe-ligne {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		/* En colonne, l'espace fixe entre les boutons n'a plus de raison d'être. */
+		.actions .espace-actions {
+			display: none;
 		}
 	}
 </style>

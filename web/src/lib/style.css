@@ -203,6 +203,18 @@ h3 {
 	max-width: none;
 }
 
+/* Les items d'une grille gardent `min-width: auto` : un bloc large (boutons d'action
+   en flex non wrappé, texte long) élargit alors la piste au-delà de la carte et tout
+   le formulaire déborde. */
+.formulaire > * {
+	min-width: 0;
+}
+
+/* Un mot ou une URL longue ne doit pas faire déborder le texte de la carte. */
+main {
+	overflow-wrap: anywhere;
+}
+
 label {
 	display: grid;
 	gap: 0.35rem;
@@ -225,6 +237,9 @@ select {
 	border-radius: var(--rayon);
 	padding: 0.65rem 0.75rem;
 	width: 100%;
+	/* Dans une grille ou un flex, un champ garde sinon sa largeur intrinsèque
+	   (attribut size/cols) comme largeur minimale et fait déborder le conteneur. */
+	min-width: 0;
 }
 
 textarea {
@@ -320,7 +335,7 @@ button.lien {
 
 .stack-ligne {
 	display: grid;
-	grid-template-columns: 1fr 1.4fr auto;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
 	gap: 0.5rem;
 	align-items: center;
 	margin-bottom: 0.5rem;
@@ -1125,7 +1140,7 @@ th {
 	}
 
 	.stack-ligne {
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 	}
 
 	.carte {
