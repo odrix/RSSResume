@@ -9,11 +9,28 @@ site bloquant.
 
 ## Principes de sécurité
 
-- L'URL servie est protégée par un token secret : `/{TOKEN}/{FEED_FILE}`.
-- Le serveur ne sert **que** le flux et l'endpoint `/{TOKEN}/status` ; 404 partout ailleurs.
+- L'URL servie est protégée par un token secret : `/{TOKEN}/{nom-du-flux}`.
+- Le token n'est **jamais** écrit dans les logs ; le service refuse de démarrer
+  avec un token absent, égal à la valeur par défaut ou de moins de 16 caractères.
+- Le serveur ne sert **que** les flux et l'endpoint `/{TOKEN}/status` ; 404 partout ailleurs.
+- `FEED_BLOCKLIST` (.env) liste les noms ou URLs de flux à ne jamais récupérer ni
+  servir : ils sont retirés au démarrage (log d'avertissement) et répondent 404.
 - Aucun port publié par défaut : le pont n'est joignable que depuis le réseau Docker
   partagé avec FreshRSS.
 - Le token ne doit jamais être commité : `.env` est dans `.gitignore`.
+
+## Plusieurs flux RSS
+
+Définir dans `.env` une liste `nom=url` séparée par `;` ou saut de ligne :
+
+```
+FEEDS=usine-digitale=https://www.usine-digitale.fr/arc/outboundfeeds/rss/;autre-site=https://www.autre-site.fr/rss
+```
+
+Chaque flux est alors servi sur `http://usine-rss-bridge:8080/{TOKEN}/{nom}`
+(dans FreshRSS, un abonnement par URL). Si `FEEDS` est vide, le service retombe
+sur le mode historique `FEED_URL` + `FEED_FILE`. Pour interdire un flux, lister
+son nom ou son URL dans `FEED_BLOCKLIST`.
 
 ## Déploiement sur Dokploy (VPS)
 
@@ -70,7 +87,7 @@ et rattacher `usine-rss-bridge` à ce réseau externe.
 Dans FreshRSS, ajouter un flux de type **RSS/Atom** avec l'URL :
 
 ```
-http://usine-rss-bridge:8080/{TOKEN}/usine-digitale.xml
+http://usine-rss-bridge:8080/{TOKEN}/usine-digitale
 ```
 
 (champs XPath vides). Les articles du site remontent alors dans FreshRSS.
@@ -79,9 +96,9 @@ http://usine-rss-bridge:8080/{TOKEN}/usine-digitale.xml
 
 | URL | Rôle |
 |---|---|
-| `/{TOKEN}/{FEED_FILE}` | Dernier XML RSS valide en cache (503 tant qu'aucun succès) |
-| `/{TOKEN}/status` | JSON : `last_success`, `last_attempt`, `last_error`, `fetches_ok`, `cache_age_seconds` |
-| tout le reste | 404 |
+| `/{TOKEN}/{nom}` | Dernier XML RSS valide du flux en cache (503 tant qu'aucun succès) |
+| `/{TOKEN}/status` | JSON : par flux `last_success`, `last_attempt`, `last_error`, `fetches_ok`, `cache_age_seconds`, plus `blocked_feeds` |
+| tout le reste (y compris flux bloqués) | 404 |
 
 Exemple de statut :
 
@@ -112,4 +129,4 @@ webhook de déploiement Dokploy stocké dans le secret `DOKPLOY_WEBHOOK_URL`
 
 ## Variables d'environnement
 
-Voir `.env.example` : `FEED_URL`, `TOKEN`, `FEED_FILE`, `INTERVAL` (défaut 1800), `TZ`.
+Voir `.env.example` : `TOKEN` (obligatoire), `FEEDS` (liste `nom=url`, repli `FEED_URL`/`FEED_FILE`), `FEED_BLOCKLIST`, `INTERVAL` (défaut 1800), `TZ`.

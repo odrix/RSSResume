@@ -8,9 +8,11 @@ services:
       - .env
     environment:
       PORT: "8080"
-      FEED_URL: ${FEED_URL:-https://www.usine-digitale.fr/arc/outboundfeeds/rss/}
       TOKEN: ${TOKEN:?TOKEN manquant dans .env}
+      FEEDS: ${FEEDS:-}
+      FEED_URL: ${FEED_URL:-https://www.usine-digitale.fr/arc/outboundfeeds/rss/}
       FEED_FILE: ${FEED_FILE:-usine-digitale.xml}
+      FEED_BLOCKLIST: ${FEED_BLOCKLIST:-}
       INTERVAL: ${INTERVAL:-1800}
       TZ: ${TZ:-Europe/Paris}
     mem_limit: 1g
