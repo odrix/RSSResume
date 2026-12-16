@@ -74,6 +74,8 @@ main {
 	background: var(--bleu-noir);
 	color: #fff;
 	font-size: 0.9rem;
+	/* Un texte long du pied passe à la ligne plutôt que d'élargir la page. */
+	overflow-wrap: anywhere;
 }
 
 .pied a {
@@ -369,11 +371,43 @@ audio {
 	accent-color: var(--texte);
 }
 
+/* Le tableau défile dans son conteneur, jamais la page : l'en-tête et la première
+ * colonne restent visibles pendant le scroll (sticky ci-dessous). Sans ombre, full width. */
 .table-defile {
-	overflow-x: auto;
+	overflow: auto;
+	max-height: 75vh;
+	width: 100%;
 	border: 3px solid var(--bord);
-	box-shadow: var(--ombre);
 	margin-bottom: 2rem;
+}
+
+.table-defile thead th {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+}
+
+.table-defile th:first-child,
+.table-defile td:first-child {
+	position: sticky;
+	left: 0;
+}
+
+.table-defile td:first-child {
+	background: var(--surface);
+	z-index: 1;
+}
+
+.table-defile thead th:first-child {
+	z-index: 3;
+}
+
+/* La page elle-même ne défile jamais horizontalement : un contenu trop large
+ * (tableau, pied de page) reste dans son conteneur ou est rogné, sans élargir
+ * tout le body — le pied de page ne s'étire pas sur une largeur fantôme. */
+html,
+body {
+	overflow-x: clip;
 }
 
 table {
@@ -933,7 +967,7 @@ th {
 	border: 1px solid var(--bord);
 	border-radius: var(--rayon);
 	box-shadow: var(--ombre);
-	overflow: hidden;
+	overflow: auto;
 }
 
 :root[data-style-page='flat'] th,

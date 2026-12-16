@@ -437,6 +437,20 @@ describe('/admin, les lignes et les stats', () => {
 		expect(html).not.toContain('Toutes les catégories');
 		expect(html).toContain('Décideur');
 	});
+
+	it('rend la liste des profils sans la colonne destinataires, avec des en-têtes triables', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+
+		const html = rendre(await load(evenement(admin)));
+
+		expect(html).not.toContain('Destinataires');
+		// 19 colonnes triables (toutes sauf Actions), aucune triée par défaut.
+		expect(html.match(/tri-colonne/g)).toHaveLength(19);
+		expect(html.match(/aria-sort="none"/g)).toHaveLength(19);
+		expect(html).not.toContain('aria-sort="ascending"');
+		// Sans tri, les lignes restent dans l'ordre du serveur (username croissant).
+		expect(html.indexOf('>bea<')).toBeLessThan(html.indexOf('>cle<'));
+	});
 });
 
 describe('/admin, désactiver / réactiver / supprimer un compte', () => {

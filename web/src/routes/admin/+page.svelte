@@ -54,6 +54,65 @@
 		return [...lignes.values()];
 	});
 
+	// Le tri du tableau des profils : un seul à la fois, asc/desc en cliquant sur
+	// l'en-tête de la colonne ; un autre clic sur la même colonne inverse le sens.
+	type Ligne = (typeof data.lignes)[number];
+	type SensTri = 'asc' | 'desc';
+
+	interface Colonne {
+		cle: string;
+		libelle: string;
+		mobileCache?: boolean;
+		valeur: (ligne: Ligne) => string | number;
+	}
+
+	const colonnes: Colonne[] = [
+		{ cle: 'utilisateur', libelle: 'Utilisateur', valeur: (l) => l.username },
+		{ cle: 'compte', libelle: 'Compte', mobileCache: true, valeur: (l) => l.emailCompte ?? '' },
+		{ cle: 'profil', libelle: 'Profil', mobileCache: true, valeur: (l) => l.profilChoisi ?? 'N/A' },
+		{ cle: 'securite', libelle: 'Sécurité', valeur: (l) => (l.securite ? libelleSecurite(l.securite) : '-') },
+		// « toutes » (null) triée comme le plus grand nombre de catégories.
+		{ cle: 'categories', libelle: 'Catégories', valeur: (l) => (l.categoriesLibelles === null ? Number.MAX_SAFE_INTEGER : l.categoriesLibelles.length) },
+		{ cle: 'inscrit', libelle: 'Inscrit', mobileCache: true, valeur: (l) => l.inscritLe ?? '' },
+		{ cle: 'modifie', libelle: 'Profil modifié', mobileCache: true, valeur: (l) => l.modifieLe ?? '' },
+		{ cle: 'connexion', libelle: 'Dernière connexion', valeur: (l) => l.derniereConnexionLe ?? '' },
+		{ cle: 'consultations7j', libelle: 'Consultations 7 j', valeur: (l) => l.consultations7j },
+		{ cle: 'ecoutes7j', libelle: 'Écoutes 7 j', valeur: (l) => l.ecoutes7j },
+		{ cle: 'retours7j', libelle: 'Retours 7 j', valeur: (l) => l.retours7j },
+		{ cle: 'journees7j', libelle: 'Journées 7 j', mobileCache: true, valeur: (l) => l.journees7j },
+		{ cle: 'journees30j', libelle: 'Journées 30 j', mobileCache: true, valeur: (l) => l.journees30j },
+		{ cle: 'cout7j', libelle: 'Coût 7 j', valeur: (l) => l.couts7j?.total ?? 0 },
+		{ cle: 'cout30j', libelle: 'Coût 30 j', valeur: (l) => l.couts30j?.total ?? 0 },
+		{ cle: 'coutParResume7j', libelle: 'Coût/résumé 7 j', valeur: (l) => (l.couts7j && l.journees7j ? (l.couts7j.total ?? 0) / l.journees7j : 0) },
+		{ cle: 'coutParResume30j', libelle: 'Coût/résumé 30 j', mobileCache: true, valeur: (l) => (l.couts30j && l.journees30j ? (l.couts30j.total ?? 0) / l.journees30j : 0) },
+		{ cle: 'etatEmail', libelle: 'État email', mobileCache: true, valeur: (l) => (l.desabonne ? 'désabonné' : l.modifieLe === null ? 'sans profil' : 'actif') },
+		{ cle: 'etat', libelle: 'État', valeur: (l) => (l.desactive ? 'désactivé' : '') }
+	];
+
+	let tri = $state<{ cle: string; sens: SensTri } | null>(null);
+
+	const basculerTri = (cle: string) => {
+		tri = tri?.cle === cle ? { cle, sens: tri.sens === 'asc' ? 'desc' : 'asc' } : { cle, sens: 'asc' };
+	};
+
+	const ariaSort = (cle: string): 'none' | 'ascending' | 'descending' =>
+		tri?.cle === cle ? (tri.sens === 'asc' ? 'ascending' : 'descending') : 'none';
+
+	// À égalité, le username départage : la liste ne bouge pas d'un rendu à l'autre.
+	const lignesTriees = $derived.by(() => {
+		const courant = tri;
+		if (!courant) return data.lignes;
+		const colonne = colonnes.find((c) => c.cle === courant.cle);
+		if (!colonne) return data.lignes;
+		const sens = courant.sens === 'asc' ? 1 : -1;
+		return [...data.lignes].sort((a, b) => {
+			const va = colonne.valeur(a);
+			const vb = colonne.valeur(b);
+			const cmp = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb));
+			return cmp * sens || a.username.localeCompare(b.username);
+		});
+	});
+
 	// La popup de re-digest : `username` null = « ReDigest Tous ». La date proposée est
 	// hier, la journée que le dernier passage aurait dû raconter.
 	let popup = $state<{ username: string | null } | null>(null);
@@ -122,31 +181,21 @@
 		<table class="ligne-unique">
 			<thead>
 				<tr>
-					<th scope="col">Utilisateur</th>
-					<th scope="col" class="mobile-cache">Compte</th>
-					<th scope="col" class="mobile-cache">Destinataires</th>
-					<th scope="col" class="mobile-cache">Profil</th>
-					<th scope="col">Sécurité</th>
-					<th scope="col">Catégories</th>
-					<th scope="col" class="mobile-cache">Inscrit</th>
-					<th scope="col" class="mobile-cache">Profil modifié</th>
-					<th scope="col">Dernière connexion</th>
-					<th scope="col">Consultations 7 j</th>
-					<th scope="col">Écoutes 7 j</th>
-					<th scope="col">Retours 7 j</th>
-					<th scope="col" class="mobile-cache">Journées 7 j</th>
-					<th scope="col" class="mobile-cache">Journées 30 j</th>
-					<th scope="col">Coût 7 j</th>
-					<th scope="col">Coût 30 j</th>
-					<th scope="col">Coût/résumé 7 j</th>
-					<th scope="col" class="mobile-cache">Coût/résumé 30 j</th>
-					<th scope="col" class="mobile-cache">État email</th>
-					<th scope="col">État</th>
+					{#each colonnes as colonne (colonne.cle)}
+						<th scope="col" class:mobile-cache={colonne.mobileCache} aria-sort={ariaSort(colonne.cle)}>
+							<button type="button" class="tri-colonne" onclick={() => basculerTri(colonne.cle)}>
+								{colonne.libelle}
+								{#if tri?.cle === colonne.cle}
+									<span class="fleche" aria-hidden="true">{tri.sens === 'asc' ? '▲' : '▼'}</span>
+								{/if}
+							</button>
+						</th>
+					{/each}
 					<th scope="col"><span class="visuellement-cache">Actions</span></th>
 				</tr>
 			</thead>
 			<tbody>
-				{#each data.lignes as ligne (ligne.username)}
+				{#each lignesTriees as ligne (ligne.username)}
 					{@const c7 = cout(ligne.couts7j)}
 					{@const c30 = cout(ligne.couts30j)}
 					{@const par7 = coutParResume(ligne.couts7j, ligne.journees7j)}
@@ -163,15 +212,6 @@
 								{#if !ligne.confirme}<br /><span class="attenue">en attente de confirmation</span>{/if}
 							{:else}
 								<span class="attenue">pas de compte</span>
-							{/if}
-						</td>
-						<td class="mobile-cache">
-							{#if ligne.modifieLe === null}
-								<span class="attenue">pas de profil</span>
-							{:else if ligne.emailsProfil.length}
-								{ligne.emailsProfil.join(', ')}
-							{:else}
-								<span class="attenue">aucun</span>
 							{/if}
 						</td>
 						<td class="mobile-cache">{ligne.profilChoisi ?? 'N/A'}</td>
@@ -424,6 +464,34 @@
 
 	.ligne-unique .commentaire {
 		white-space: pre-wrap;
+	}
+
+	/* En-tête de colonne triable : un bouton qui prend toute la cellule et garde
+	 * le style du th (fond sombre, texte clair, capitales), avec la flèche de sens. */
+	.tri-colonne {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		width: 100%;
+		padding: 0;
+		border: 0;
+		box-shadow: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-transform: inherit;
+		letter-spacing: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.tri-colonne:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+
+	.tri-colonne .fleche {
+		font-size: 0.7rem;
 	}
 
 	.camemberts {
