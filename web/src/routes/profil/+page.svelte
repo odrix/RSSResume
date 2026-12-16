@@ -442,6 +442,7 @@
 				formaction="/profil?/redigest"
 				class="secondaire resumer-jour"
 				disabled={redigestEnCours}
+				data-info="Lance le résumé de la veille d'hier avec votre profil enregistré — une seule fois, tant qu'aucun résumé n'a encore été envoyé."
 			>
 				{#if redigestEnCours}<span class="spinner" aria-hidden="true"></span>{/if}
 				Résumer du jour
@@ -556,20 +557,31 @@
 		gap: 0.5rem;
 	}
 
+	/* Une seule ligne en desktop : les boutons ne passent jamais à la ligne
+	   (flex-wrap: nowrap + flex-shrink: 0), le texte d'aide absorbe la place
+	   restante et se replie sur plusieurs lignes sans pousser les boutons. */
 	.actions {
 		display: flex;
-		flex-wrap: wrap;
+		flex-wrap: nowrap;
 		align-items: center;
 		column-gap: 0.5rem;
 		row-gap: 0.75rem;
 	}
 
+	.actions button {
+		flex-shrink: 0;
+		white-space: nowrap;
+	}
+
 	.actions .espace-actions {
-		width: 4rem;
+		width: 1rem;
+		flex-shrink: 0;
 	}
 
 	.actions .aide-apercu {
-		margin-left: 1rem;
+		flex: 1 1 0;
+		min-width: 0;
+		margin-left: 0.5rem;
 	}
 
 	.aide-apercu {
@@ -631,7 +643,39 @@
 	}
 
 	.actions .resumer-jour {
+		position: relative;
 		margin-left: auto;
+	}
+
+	/* Infobulle de « Résumer du jour », au survol comme au focus clavier :
+	   le texte explicatif vit dans data-info, passé en content. */
+	.actions .resumer-jour::after {
+		content: attr(data-info);
+		position: absolute;
+		bottom: calc(100% + 0.5rem);
+		right: 0;
+		width: max-content;
+		max-width: 17rem;
+		padding: 0.45rem 0.65rem;
+		background: var(--surface);
+		color: var(--texte);
+		border: 2px solid var(--bord);
+		box-shadow: 3px 3px 0 var(--bord);
+		font-size: 0.75rem;
+		font-weight: 400;
+		line-height: 1.3;
+		text-align: left;
+		opacity: 0;
+		visibility: hidden;
+		pointer-events: none;
+		transition: opacity 0.15s;
+		z-index: 5;
+	}
+
+	.actions .resumer-jour:hover::after,
+	.actions .resumer-jour:focus-visible::after {
+		opacity: 1;
+		visibility: visible;
 	}
 
 	.repartir .ligne {
@@ -656,9 +700,23 @@
 			grid-template-columns: minmax(0, 1fr);
 		}
 
-		/* En colonne, l'espace fixe entre les boutons n'a plus de raison d'être. */
+		/* En mobile, les boutons d'action s'empilent les uns sous les autres,
+		   pleine largeur ; l'espace fixe et la marge auto n'ont plus de sens. */
+		.actions {
+			flex-direction: column;
+			align-items: stretch;
+		}
+
 		.actions .espace-actions {
 			display: none;
+		}
+
+		.actions .aide-apercu {
+			margin-left: 0;
+		}
+
+		.actions .resumer-jour {
+			margin-left: 0;
 		}
 	}
 </style>
