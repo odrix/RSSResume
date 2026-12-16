@@ -48,10 +48,12 @@ export abstract class Courrier {
 	confirmerInscription(inscrit: Inscrit, lien: string): Promise<boolean> {
 		return this.transmettre(
 			inscrit.email,
-			'RSSResume : confirmez votre adresse',
+			'RSSResume : confirmez votre adresse email',
 			`Bonjour,\n\n` +
-				`Un compte « ${inscrit.username} » vient d'être créé sur RSSResume avec cette adresse.\n` +
+				`Un compte « ${inscrit.username} » vient d'être créé sur RSSResume avec cette adresse email.\n` +
 				`Pour l'activer, ouvrez ce lien dans les 24 heures :\n\n${lien}\n\n` +
+				`À la confirmation, vous pourrez définir un mot de passe, mais c'est facultatif : ` +
+				`sans mot de passe, la connexion se fait par un lien magique envoyé à cette adresse email.\n\n` +
 				`Si vous n'êtes pas à l'origine de cette inscription, ignorez ce message : ` +
 				`le compte sera supprimé dans sept jours.\n`
 		);

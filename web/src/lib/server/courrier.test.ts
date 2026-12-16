@@ -29,6 +29,17 @@ describe('CourrierResend', () => {
 		expect(corps.text).toContain('https://site.test/confirmer/abc');
 	});
 
+	it("le mail d'inscription précise adresse email et mot de passe facultatif pour le lien magique", async () => {
+		const { courrier, envois } = resendEspion(async () => new Response('{"id":"1"}'));
+		expect(await courrier.confirmerInscription(INSCRIT, 'https://site.test/confirmer/abc')).toBe(true);
+		const corps = await envois[0].json();
+		expect(corps.subject).toBe('RSSResume : confirmez votre adresse email');
+		expect(corps.text).toContain('cette adresse email');
+		expect(corps.text).toContain('mot de passe');
+		expect(corps.text).toContain('facultatif');
+		expect(corps.text).toContain('lien magique envoyé à cette adresse email');
+	});
+
 	it("alerte l'administrateur", async () => {
 		const { courrier, envois } = resendEspion(async () => new Response('{}'));
 		expect(await courrier.alerterAdmin(INSCRIT)).toBe(true);

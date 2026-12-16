@@ -5,33 +5,33 @@
 </script>
 
 <svelte:head>
-	<title>Confirmer l'adresse, RSSResume</title>
+	<title>Confirmer l'adresse email, RSSResume</title>
 </svelte:head>
 
-<h1>Confirmer l'adresse</h1>
+<h1>Confirmer l'adresse email</h1>
 
 {#snippet formulaire()}
 	<form method="POST" class="formulaire carte">
 		<p>
 			{#if data.objet === 'inscription'}
-				Confirmez que <strong>{data.email}</strong> est bien votre adresse pour activer votre compte.
+				Confirmez que <strong>{data.email}</strong> est bien votre adresse email pour activer votre compte.
 			{:else if data.objet === 'adresse'}
-				Confirmez que <strong>{data.email}</strong> devient l'adresse de connexion de votre compte.
+				Confirmez que <strong>{data.email}</strong> devient l'adresse email de connexion de votre compte.
 			{:else}
 				Confirmez que <strong>{data.email}</strong> accepte de recevoir le résumé quotidien RSSResume.
 			{/if}
 		</p>
 		{#if data.objet === 'inscription'}
 			<label>
-				Mot de passe
+				Mot de passe (facultatif, défini maintenant)
 				<span class="aide">
-					Facultatif : au moins 12 caractères, une phrase fait très bien l'affaire. Laissez vide
+					Au moins 12 caractères, une phrase fait très bien l'affaire. Laissez vide
 					pour vous connecter uniquement avec un lien magique envoyé par email.
 				</span>
 				<input type="password" name="motDePasse" autocomplete="new-password" minlength="12" />
 			</label>
 		{/if}
-		<button type="submit">Confirmer</button>
+		<button type="submit">Confirmer cette adresse email</button>
 	</form>
 {/snippet}
 
