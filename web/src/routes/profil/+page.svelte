@@ -656,6 +656,9 @@
 		right: 0;
 		width: max-content;
 		max-width: 17rem;
+		/* Le bouton parent a white-space: nowrap (boutons sur une seule ligne) :
+		   sans ceci, le texte de l'infobulle hérite du nowrap et déborde de la box. */
+		white-space: normal;
 		padding: 0.45rem 0.65rem;
 		background: var(--surface);
 		color: var(--texte);
