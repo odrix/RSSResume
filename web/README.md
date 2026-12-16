@@ -31,6 +31,21 @@ Sans `RESEND_API_KEY` et hors production (`NODE_ENV` différent de `production`)
 email ne part : chacun, lien de confirmation compris, est écrit dans la console du
 serveur. Copier le lien `…/confirmer/<jeton>` dans le navigateur pour activer un compte.
 
+## Parcours de compte (inscription et connexion)
+
+L'inscription tient en deux temps (BL-107) :
+
+1. **formulaire allégé** (`/inscription`) : adresse email et métier seulement. L'username
+   est dérivé de l'email côté serveur ; le mot de passe n'est pas demandé ici ;
+2. **confirmation** (`/confirmer/<jeton>`) : le lien reçu par email active le compte, crée le
+   profil à partir du gabarit du métier choisi, et c'est là que le mot de passe —
+   facultatif — est éventuellement défini.
+
+La logique vit dans `src/lib/server/inscription.ts` (compte en attente) et
+`src/lib/server/magic-link.ts` / `confirmer/[jeton]/+page.server.ts` (confirmation).
+Un compte non confirmé ne peut ni se connecter ni administrer ; les comptes en attente
+sont purgés après sept jours.
+
 ## Vérifications
 
 ```bash
