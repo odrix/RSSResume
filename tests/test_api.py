@@ -1152,7 +1152,7 @@ class RetoursApiTests(ServeurTestCase):
 
 
 class GabaritsApiTests(ServeurTestCase):
-    """`GET /api/v1/gabarits` expose les neuf professions au site."""
+    """`GET /api/v1/gabarits` expose les dix professions au site."""
 
     def test_the_templates_endpoint_returns_the_profession_templates(self):
         statut, gabarits = self.json("GET", "/api/v1/gabarits")
@@ -1160,7 +1160,7 @@ class GabaritsApiTests(ServeurTestCase):
         self.assertEqual(200, statut)
         metiers = {gabarit["metier"] for gabarit in gabarits}
         self.assertEqual(
-            {"cto", "developpeur", "ops", "dsi", "rssi", "chef-de-projet", "qa", "po-pm", "designer"},
+            {"architecte", "cto", "developpeur", "ops", "dsi", "rssi", "chef-de-projet", "qa", "po-pm", "designer"},
             metiers,
         )
 

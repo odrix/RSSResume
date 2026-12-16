@@ -1,4 +1,17 @@
 {
+  "architecte": {
+    "libelle": "Architecte, Tech lead, Solution Owner",
+    "profil": "Mon métier : je conçois l'architecture des systèmes et j'accompagne les équipes techniques dans leurs décisions de conception.\n\nCe que je veux suivre : les décisions d'architecture structurantes, les choix de plateformes et de patterns, la dette technique, les pratiques d'ingénierie et la qualité, la sécurité de la chaîne logistique logicielle, le cloud souverain et les ruptures que l'IA introduit dans la conception.\n\nCe qui ne m'intéresse pas : les débats de syntaxe entre langages, les annonces marketing des éditeurs, les communiqués de recrutement.",
+    "stack": [],
+    "securite": "curieux",
+    "axes": [
+      {"slug": "architecture", "libelle": "Architecture", "description": "décisions d'architecture structurantes (ADR), choix de plateformes, patterns et dette technique"},
+      {"slug": "ingenierie", "libelle": "Pratiques d'ingénierie", "description": "revues de code, tests, qualité, automatisation et excellence d'exécution"},
+      {"slug": "supply-chain", "libelle": "Sécurité et supply chain", "description": "vulnérabilités, dépendances logicielles, SBOM et chaîne d'approvisionnement"},
+      {"slug": "leadership", "libelle": "Leadership technique", "description": "revues d'architecture, accompagnement des équipes et décisions collectives"}
+    ],
+    "categories": ["6 - Tech generaliste", "8 - Dev et pratiques d ingenierie", "11 - Qualite logicielle et tests", "4 - Cloud souverain et ecosysteme SecNumCloud", "2 - Cybersecurite technique et menaces"]
+  },
   "cto": {
     "libelle": "CTO, direction technique",
     "profil": "Mon métier : je dirige la technique d'une organisation qui conçoit et exploite des logiciels, au sein de la direction.\n\nCe que je veux suivre : les décisions d'architecture structurantes, les changements de plate-forme, la cybersécurité, la réglementation, les équipes techniques, les coûts d'exploitation et les ruptures de modèles qui obligent à migrer.\n\nCe qui ne m'intéresse pas : les débats de syntaxe entre langages, les annonces d'outils sans recul d'usage, les communiqués marketing des éditeurs.",

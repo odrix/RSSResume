@@ -20,6 +20,8 @@ class GabaritsTests(unittest.TestCase):
             {
                 "6 - Tech generaliste": {"description": "Tech.", "metiers": [], "visibilite": "publique"},
                 "2 - Cybersecurite technique et menaces": {"description": "Cyber.", "metiers": [], "visibilite": "publique"},
+                "4 - Cloud souverain et ecosysteme SecNumCloud": {"description": "Cloud.", "metiers": [], "visibilite": "publique"},
+                "8 - Dev et pratiques d ingenierie": {"description": "Ingénierie.", "metiers": [], "visibilite": "publique"},
                 "3 - Conformite, reglementation et gouvernance": {"description": "Règles.", "metiers": [], "visibilite": "publique"},
                 "1 - Alertes et avis CERT-FR ANSSI": {"description": "CERT.", "metiers": [], "visibilite": "publique"},
                 "11 - Qualite logicielle et tests": {"description": "QA.", "metiers": [], "visibilite": "publique"},
@@ -36,7 +38,7 @@ class GabaritsTests(unittest.TestCase):
 
         metiers = {gabarit.metier for gabarit in gabarits}
         self.assertEqual(
-            {"cto", "developpeur", "ops", "dsi", "rssi", "chef-de-projet", "qa", "po-pm", "designer"},
+            {"architecte", "cto", "developpeur", "ops", "dsi", "rssi", "chef-de-projet", "qa", "po-pm", "designer"},
             metiers,
         )
         for gabarit in gabarits:
