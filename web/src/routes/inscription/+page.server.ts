@@ -37,16 +37,12 @@ export const actions: Actions = {
 		const donnees = await request.formData();
 		const saisie: SaisieInscription = {
 			email: String(donnees.get('email') ?? ''),
-			username: String(donnees.get('username') ?? '').trim(),
-			motDePasse: String(donnees.get('motDePasse') ?? ''),
 			prenom: String(donnees.get('prenom') ?? ''),
 			profil: String(donnees.get('profil') ?? ''),
 			metier: String(donnees.get('metier') ?? '').trim()
 		};
-		// Le mot de passe ne revient jamais dans la page, même en cas d'erreur.
 		const valeurs = {
 			email: saisie.email,
-			username: saisie.username,
 			prenom: saisie.prenom,
 			profil: saisie.profil,
 			metier: saisie.metier

@@ -17,9 +17,16 @@ export const load: PageServerLoad = ({ params }) => {
 };
 
 export const actions: Actions = {
-	default: async ({ params, url }) => {
+	default: async ({ params, request, url }) => {
 		const ctx = contexte();
 		const lu = lireConfirmation(params.jeton);
+		// Le mot de passe n'est proposé que pour une inscription : les autres liens ne
+		// touchent pas aux identifiants de connexion, leur corps n'est pas lu.
+		let motDePasse = '';
+		if (lu?.objet === 'inscription') {
+			const donnees = await request.formData();
+			motDePasse = String(donnees.get('motDePasse') ?? '');
+		}
 		try {
 			if (lu?.objet === 'destinataire') {
 				const { email } = await ctx.destinataires.confirmer(params.jeton);
@@ -37,9 +44,13 @@ export const actions: Actions = {
 					destinatairesARevoir
 				};
 			}
-			await ctx.inscription.confirmer(params.jeton, url.origin);
+			await ctx.inscription.confirmer(params.jeton, url.origin, motDePasse);
 		} catch (erreur) {
-			if (erreur instanceof ErreurConfirmation) return fail(400, { message: erreur.message });
+			if (erreur instanceof ErreurConfirmation) {
+				// Lien d'inscription encore valide : le formulaire est réaffiché pour retenter,
+				// par exemple après un mot de passe refusé.
+				return fail(400, { message: erreur.message, reafficher: lu?.objet === 'inscription' });
+			}
 			throw erreur;
 		}
 		redirect(303, '/connexion?confirme=1');

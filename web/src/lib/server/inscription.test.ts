@@ -14,8 +14,6 @@ import { EMAIL_ADMIN, FauxHacheur, JETON, ORIGINE, jetonDuLien, monter } from '.
 
 const SAISIE: SaisieInscription = {
 	email: 'Moi@Example.com',
-	username: 'moi',
-	motDePasse: 'une phrase de passe',
 	prenom: ' Adrien ',
 	profil: '',
 	metier: 'autre'
@@ -363,28 +361,70 @@ describe('Inscription', () => {
 		expect(await posts[1].json()).not.toHaveProperty('categories');
 	});
 
-	it.each([
-		[{ email: 'pas-une-adresse' }, 'email'],
-		[{ username: 'Moi' }, 'username'],
-		[{ motDePasse: 'court' }, 'motDePasse']
-	] as const)('refuse une saisie invalide sans rien créer (%o)', async (changement, champ) => {
+	it('refuse une saisie invalide sans rien créer', async () => {
 		const { inscription, comptes, courrier } = monter();
-		const erreur = await echec(inscription.inscrire({ ...SAISIE, ...changement }, ORIGINE), ErreurInscription);
-		expect(erreur.champ).toBe(champ);
+		const erreur = await echec(
+			inscription.inscrire({ ...SAISIE, email: 'pas-une-adresse' }, ORIGINE),
+			ErreurInscription
+		);
+		expect(erreur.champ).toBe('email');
 		expect(comptes.lister()).toHaveLength(0);
 		expect(courrier.envoyes).toHaveLength(0);
 	});
 
-	it('refuse une adresse ou un username déjà réservés, même en attente', async () => {
+	it('refuse une adresse déjà réservée, même en attente', async () => {
 		const { inscription } = monter();
 		await inscription.inscrire(SAISIE, ORIGINE);
-		expect((await echec(inscription.inscrire({ ...SAISIE, username: 'autre' }, ORIGINE), ErreurInscription)).champ).toBe(
-			'email'
+		const erreur = await echec(
+			inscription.inscrire({ ...SAISIE, email: 'MOI@example.com' }, ORIGINE),
+			ErreurInscription
 		);
-		expect(
-			(await echec(inscription.inscrire({ ...SAISIE, email: 'autre@example.com' }, ORIGINE), ErreurInscription))
-				.champ
-		).toBe('username');
+		expect(erreur.champ).toBe('email');
+	});
+
+	it("dérive le username de la partie locale de l'email, normalisée et rendue unique", async () => {
+		const { inscription, comptes } = monter();
+		const premier = await inscription.inscrire(SAISIE, ORIGINE);
+		expect(premier.username).toBe('moi');
+
+		// Même partie locale, autre domaine : un suffixe rend le username unique.
+		const autre = await inscription.inscrire({ ...SAISIE, email: 'Moi@autre.fr' }, ORIGINE);
+		expect(autre.username).toBe('moi1');
+
+		// Majuscules, points, « + » : ramenés aux caractères autorisés.
+		const dernier = await inscription.inscrire({ ...SAISIE, email: 'Jean.Dupont+veille@Example.com' }, ORIGINE);
+		expect(dernier.username).toBe('jean-dupont-veille');
+		expect(comptes.lister().map((c) => c.username).sort()).toEqual(['jean-dupont-veille', 'moi', 'moi1']);
+	});
+
+	it('crée le compte sans mot de passe : la connexion se fera par lien magique tant qu’aucun n’est choisi', async () => {
+		const { inscription, comptes } = monter();
+		await inscription.inscrire(SAISIE, ORIGINE);
+		expect(await comptes.authentifier('moi@example.com', 'une phrase de passe')).toBeNull();
+	});
+
+	it('définit le mot de passe choisi à la confirmation', async () => {
+		const { inscription, comptes, courrier } = monter();
+		await inscription.inscrire(SAISIE, ORIGINE);
+		const jeton = jetonDuLien(courrier.envoyes[0].texte);
+		await inscription.confirmer(jeton, ORIGINE, 'une phrase de passe très longue');
+		expect(await comptes.authentifier('moi@example.com', 'une phrase de passe très longue')).not.toBeNull();
+		expect(await comptes.authentifier('moi@example.com', 'un autre mot de passe')).toBeNull();
+	});
+
+	it('refuse un mot de passe trop court à la confirmation, sans confirmer ni consommer le lien', async () => {
+		const { inscription, comptes, courrier, fausseApi } = monter();
+		await inscription.inscrire(SAISIE, ORIGINE);
+		const jeton = jetonDuLien(courrier.envoyes[0].texte);
+
+		const erreur = await echec(inscription.confirmer(jeton, ORIGINE, 'court'), ErreurConfirmation);
+		expect(erreur.message).toMatch(/12 caractères/);
+		expect(comptes.lister()[0].confirme).toBe(false);
+		expect(fausseApi.profils.size).toBe(0);
+
+		// Le lien reste utilisable.
+		const confirme = await inscription.confirmer(jeton, ORIGINE);
+		expect(confirme.confirme).toBe(true);
 	});
 
 	it("libère l'adresse d'un compte abandonné depuis sept jours", async () => {
@@ -392,7 +432,7 @@ describe('Inscription', () => {
 		const { inscription, comptes } = monter(() => h.t);
 		await inscription.inscrire(SAISIE, ORIGINE);
 		h.t += 7 * 24 * 60 * 60 * 1000 + 1;
-		await inscription.inscrire({ ...SAISIE, username: 'nouveau' }, ORIGINE);
+		await inscription.inscrire({ ...SAISIE, email: 'nouveau@example.com' }, ORIGINE);
 		expect(comptes.lister().map((c) => c.username)).toEqual(['nouveau']);
 	});
 

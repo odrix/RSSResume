@@ -19,12 +19,10 @@ import {
 	lienConfirmation,
 	type JetonsEmail
 } from './jetons-email.js';
-import { erreurEmail, erreurMotDePasse, erreurUsername, normaliserEmail } from './validation.js';
+import { erreurEmail, erreurMotDePasse, normaliserEmail } from './validation.js';
 
 export interface SaisieInscription {
 	email: string;
-	username: string;
-	motDePasse: string;
 	prenom: string;
 	profil: string;
 	/** L'identifiant d'un gabarit, ou `METIER_AUTRE` pour s'en passer. */
@@ -36,7 +34,9 @@ export interface SaisieInscription {
  * d'avant les gabarits. */
 export const METIER_AUTRE = 'autre';
 
-export type ChampInscription = keyof SaisieInscription | 'general';
+/** « username » reste un champ possible : la génération d'un nom libre peut perdre une
+ * course contre une autre inscription entre la vérification et l'insert. */
+export type ChampInscription = keyof SaisieInscription | 'username' | 'general';
 
 export class ErreurInscription extends Error {
 	constructor(
@@ -61,8 +61,6 @@ export class Inscription {
 		const email = normaliserEmail(saisie.email);
 		const verifications: [ChampInscription, string | null][] = [
 			['email', erreurEmail(email)],
-			['username', erreurUsername(saisie.username)],
-			['motDePasse', erreurMotDePasse(saisie.motDePasse)],
 			['metier', saisie.metier.trim() ? null : 'Choisissez votre métier, ou « Autre ».']
 		];
 		for (const [champ, message] of verifications) {
@@ -78,13 +76,19 @@ export class Inscription {
 
 		// À la volée : un compte abandonné depuis sept jours libère son adresse et son username.
 		this.comptes.purgerNonConfirmes();
-		const conflit = this.comptes.conflit(email, saisie.username);
+		// Le nom d'utilisateur n'est pas demandé : il est déduit de la partie locale de
+		// l'adresse email, que la confirmation prouvera appartenir à la personne.
+		const username = this.comptes.usernameDisponible(email.split('@')[0]);
+		const conflit = this.comptes.conflit(email, username);
 		if (conflit) throw new ErreurInscription(conflit.champ, conflit.message);
 
 		const gabarit = await this.#gabarit(saisie.metier.trim());
 		let utilisateur: Utilisateur;
 		try {
-			utilisateur = await this.comptes.creer(email, saisie.username, saisie.motDePasse, {
+			// Sans mot de passe à ce stade : aucun secret n'est enregistré avant que
+			// l'adresse soit prouvée. Le mot de passe, facultatif, est choisi à la
+			// confirmation ; sans lui, la connexion se fait par lien magique.
+			utilisateur = await this.comptes.creer(email, username, null, {
 				// Sans JavaScript, la zone de texte arrive vide : le texte du gabarit est celui
 				// que la personne aurait vu en choisissant son métier.
 				profil: saisie.profil.trim() || (gabarit?.profil ?? PROFIL_PAR_DEFAUT),
@@ -128,14 +132,23 @@ export class Inscription {
 
 	/** Crée le profil, confirme le compte, prévient l'administrateur et souhaite la
 	 * bienvenue. Le jeton n'est consommé qu'une fois le profil créé : une API indisponible
-	 * laisse le lien utilisable. `origine` préfixe les liens de la bienvenue. */
-	async confirmer(jeton: string, origine: string): Promise<Utilisateur> {
+	 * laisse le lien utilisable. `origine` préfixe les liens de la bienvenue.
+	 *
+	 * `motDePasse`, facultatif, est celui choisi à la confirmation : un compte sans mot de
+	 * passe se connecte par lien magique. Invalide, il bloque la confirmation et le lien
+	 * reste utilisable. */
+	async confirmer(jeton: string, origine: string, motDePasse = ''): Promise<Utilisateur> {
 		const lu = this.jetons.lire(jeton);
 		const compte = lu?.objet === 'inscription' ? this.comptes.parId(lu.compteId) : null;
 		if (!lu || !compte || compte.email !== lu.email) throw new ErreurConfirmation(LIEN_INVALIDE);
 		if (compte.confirme) {
 			this.jetons.consommer(jeton);
 			return compte;
+		}
+		const motDePasseChoisi = motDePasse.trim();
+		if (motDePasseChoisi) {
+			const invalide = erreurMotDePasse(motDePasseChoisi);
+			if (invalide) throw new ErreurConfirmation(invalide);
 		}
 
 		const brouillon = this.comptes.brouillon(compte.id);
@@ -197,6 +210,9 @@ export class Inscription {
 		// La base dit qui a fait passer le compte en confirmé, pas le contrôle plus haut, lu
 		// avant l'appel à l'API : ce qui ne doit partir qu'une fois dépend d'elle seule.
 		if (premiere) {
+			// L'adresse vient d'être prouvée : c'est maintenant, et seulement maintenant,
+			// que le mot de passe choisi peut être enregistré.
+			if (motDePasseChoisi) await this.comptes.definirMotDePasse(compte.id, motDePasseChoisi);
 			const inscrit = { username: compte.username, email: compte.email };
 			await this.courrier.alerterAdmin(inscrit);
 			await this.#souhaiterBienvenue(inscrit, brouillon, origine);

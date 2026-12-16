@@ -10,7 +10,7 @@ import { hash, verify } from '@node-rs/argon2';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Axe, ComposantStack, Securite } from '#lib/profil.js';
 import type { Avis } from '#lib/retour.js';
-import { normaliserEmail } from './validation.js';
+import { MOTIF_USERNAME, normaliserEmail } from './validation.js';
 
 export type Role = 'membre' | 'admin';
 
@@ -365,5 +365,25 @@ export class Comptes {
 			.prepare(`SELECT ${COLONNES} FROM comptes WHERE username = ?`)
 			.get(username) as LigneCompte | undefined;
 		return ligne ? this.#utilisateur(ligne) : null;
+	}
+
+	/** Un username libre déduit d'une base (la partie locale d'une adresse email) : mis en
+	 * minuscules, réduit aux caractères autorisés, tronqué à 32 caractères, et suffixé d'un
+	 * numéro si ce nom est déjà pris. Le résultat respecte toujours `MOTIF_USERNAME`. */
+	usernameDisponible(base: string): string {
+		const propre = base
+			.toLowerCase()
+			.replace(/[^a-z0-9_-]+/g, '-')
+			.replace(/^[-_]+|[-_]+$/g, '')
+			.slice(0, 32);
+		const depart = MOTIF_USERNAME.test(propre) ? propre : `${(propre || 'compte').slice(0, 31)}1`;
+		let candidat = depart;
+		let suffixe = 0;
+		while (this.parUsername(candidat)) {
+			suffixe += 1;
+			const fin = String(suffixe);
+			candidat = `${depart.slice(0, Math.max(1, 32 - fin.length))}${fin}`;
+		}
+		return candidat;
 	}
 }

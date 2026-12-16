@@ -73,10 +73,8 @@ export class MagicLink {
 		let utilisateur = this.comptes.parEmail(emailNormalise);
 		if (!utilisateur) {
 			// Créer un compte sans mot de passe. L'email est l'identifiant.
-			// Pour le username, on utilise une version normalisée de l'email (partie avant @)
-			// ou l'email complète si c'est nécessaire. On va générer un username unique.
-			const localPart = emailNormalise.split('@')[0];
-			const username = this.#usernameDisponible(localPart);
+			// Le username est déduit de la partie locale de l'adresse, normalisée et unique.
+			const username = this.comptes.usernameDisponible(emailNormalise.split('@')[0]);
 			utilisateur = await this.comptes.creer(emailNormalise, username, null);
 		}
 
@@ -132,30 +130,6 @@ export class MagicLink {
 		}
 
 		return utilisateur;
-	}
-
-	/** Génère un username disponible à partir d'une base. */
-	#usernameDisponible(base: string): string {
-		let candidate = base;
-		let suffixe = 0;
-		
-		while (true) {
-			const existing = this.comptes.parEmail(candidate + '@example.com');
-			// Vérifier aussi par username directement
-			const conflit = this.comptes.conflit(candidate + '@example.com', candidate);
-			if (!conflit) {
-				// Vérifier aussi si le username existe déjà
-				const usernameExists = this.base
-					.prepare('SELECT 1 FROM comptes WHERE username = ?')
-					.get(candidate) as { 1: number } | undefined;
-				if (!usernameExists) {
-					return candidate;
-				}
-			}
-			// Essayer avec un suffixe
-			suffixe++;
-			candidate = `${base}${suffixe}`;
-		}
 	}
 
 	/** Date il y a 1 heure. */
