@@ -16,7 +16,6 @@ const ONGLETS: Onglet[] = ['profils', 'stats', 'retours'];
 
 const LIBELLE_PERSONNALISE = 'Personnalisé';
 const LIBELLE_SANS_GABARIT = 'N/A';
-const LIBELLE_TOUTES_CATEGORIES = 'Toutes les catégories';
 
 const MOTIF_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -93,7 +92,7 @@ const LIBELLES_TYPOLOGIES: [string, string][] = [
 
 export const load: PageServerLoad = async ({ locals, url }) => {
 
-	exigerAdmin(locals.utilisateur, url);
+	const admin = exigerAdmin(locals.utilisateur, url);
 	const ctx = contexte();
 
 	const ongletBrut = url.searchParams.get('onglet');
@@ -271,8 +270,18 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const repartitionProfils = compter(avecProfil.map((ligne) => ligne.profilChoisi), LIBELLE_SANS_GABARIT);
 	const repartitionSecurite = compter(avecProfil.map((ligne) => ligne.securite));
+	// Le catalogue des catégories proposées, pour y répartir les profils qui suivent tout :
+	// un profil sans catégories cochées compte +1 dans chacune, jamais une tranche à part.
+	// Un catalogue ouvert (rien à cocher) ou illisible laisse ces profils hors des stats.
+	let catalogue: string[] = [];
+	try {
+		const proposees = await ctx.api.listerCategories(admin.username);
+		if (!proposees.ouvert) catalogue = proposees.categories.map((categorie) => categorie.libelle);
+	} catch (cause) {
+		if (!(cause instanceof ErreurApi)) throw cause;
+	}
 	const parCategorie = compter(
-		avecProfil.flatMap((ligne) => (ligne.categoriesLibelles === null ? [LIBELLE_TOUTES_CATEGORIES] : ligne.categoriesLibelles))
+		avecProfil.flatMap((ligne) => (ligne.categoriesLibelles === null ? catalogue : ligne.categoriesLibelles))
 	);
 
 	return {

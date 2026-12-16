@@ -422,15 +422,19 @@ describe('/admin, les lignes et les stats', () => {
 			{ libelle: 'curieux', nombre: 1 },
 			{ libelle: 'decideur', nombre: 1 }
 		]);
+		// « Toutes les catégories » n'est plus une tranche : le profil qui suit tout le
+		// catalogue compte +1 dans chaque catégorie proposée (les publiques pour l'admin).
 		expect(data.parCategorie).toEqual([
-			{ libelle: 'Cybersécurité', nombre: 1 },
-			{ libelle: 'Tech generaliste', nombre: 1 },
-			{ libelle: 'Toutes les catégories', nombre: 1 }
+			{ libelle: 'Cybersécurité', nombre: 2 },
+			{ libelle: 'Tech generaliste', nombre: 2 },
+			{ libelle: '1 - Alertes et avis CERT-FR ANSSI', nombre: 1 },
+			{ libelle: '11 - Qualite logicielle et tests', nombre: 1 },
+			{ libelle: 'Réglementaire', nombre: 1 }
 		]);
 
 		const html = rendre(data);
 		expect(html).toContain('Catégories suivies');
-		expect(html).toContain('Toutes les catégories');
+		expect(html).not.toContain('Toutes les catégories');
 		expect(html).toContain('Décideur');
 	});
 });
