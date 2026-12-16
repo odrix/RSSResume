@@ -12,6 +12,10 @@
 	const texteDe = (metier: string) =>
 		metier === 'autre' ? data.profilParDefaut : (data.gabarits.find((g) => g.metier === metier)?.profil ?? '');
 
+	/** Affichage seul : « 6 - Tech generaliste » s'affiche « Tech generaliste ». Le libellé
+	 * complet reste celui du catalogue côté serveur. */
+	const nomAffiche = (categorie: string) => categorie.replace(/^\s*\d+\s*-\s*/, '');
+
 	// Dérivés mais réassignables : le choix du métier les modifie, une nouvelle réponse du
 	// serveur les recalcule. Sans JavaScript, la zone part vide et le serveur y met le texte
 	// du métier choisi : un texte pré-rempli serait envoyé tel quel, même après avoir changé
@@ -94,7 +98,7 @@
 				<option value="autre" selected={metier === 'autre'}>Autre : je décris mon métier</option>
 			</select>
 			{#if choisi}
-				<span class="aide">Catégories suivies : {choisi.categories.join(', ')}</span>
+				<span class="aide">Catégories suivies : {choisi.categories.map(nomAffiche).join(', ')}</span>
 			{:else if metier === 'autre'}
 				<span class="aide">Catégories suivies : toutes les catégories ouvertes.</span>
 			{/if}
