@@ -1,0 +1,6 @@
+{
+  "_comment": "Fichier de surcharge pour la production. Copiez ce fichier en 'providers.production.json' (sans le .example) et remplacez l'URL par celle de votre container Scaleway. Le fichier providers.production.json est dans .gitignore : il ne doit jamais être commité.",
+  "pockettts": {
+    "base_url": "https://tts-engine-REMPLACER.fr-par.scw.cloud"
+  }
+}
