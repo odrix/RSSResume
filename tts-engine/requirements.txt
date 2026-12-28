@@ -1,0 +1,15 @@
+# Dependencies for the pocket-tts HTTP server.
+# Tested with Python 3.11+
+
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+pydantic>=2.6.0
+numpy>=1.26.0
+
+# pocket-tts and its dependencies (torch, safetensors, huggingface_hub, …)
+pocket-tts>=2.0.0
+
+# IMPORTANT: pocket-tts 4.0.1 appelle tokenizer.get_vocab_size() (méthode),
+# qui a été supprimée dans tokenizers >= 0.22. On épingle à la dernière
+# version 0.21.x qui conserve cette API.
+tokenizers>=0.21.0,<0.22.0

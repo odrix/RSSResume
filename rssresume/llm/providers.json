@@ -8,7 +8,17 @@
     "RSSRESUME_PROVIDERS_FILE est fusionne par-dessus, cle a cle.",
     "",
     "Qui fait quoi se choisit dans l'environnement : RSSRESUME_PROVIDER pour tout,",
-    "RSSRESUME_<ACTION>_PROVIDER pour une action seule (RSSRESUME_TTS_PROVIDER...)."
+    "RSSRESUME_<ACTION>_PROVIDER pour une action seule (RSSRESUME_TTS_PROVIDER...).",
+    "",
+    "Routage par profil (TTS uniquement) : RSSRESUME_TTS_PROVIDER_MAP au format",
+    "username:fournisseur,username:fournisseur,… Ex. adrib:pockettts route le profil",
+    "adrib vers le moteur pocket-tts auto-heberge, les autres restent sur le fournisseur",
+    "declere par RSSRESUME_TTS_PROVIDER.",
+    "",
+    "Le fournisseur pockettts est auto-heberge (Scaleway Serverless Container) :",
+    "requires_api_key: true — il faut POCKETTTS_API_KEY pour qu'il soit actif.",
+    "En production, surcharger base_url via RSSRESUME_PROVIDERS_FILE avec l'URL",
+    "Scaleway du container. Voir tts-engine/README.md pour le deploiement."
   ],
   "openai": {
     "label": "OpenAI",
@@ -199,6 +209,28 @@
       },
       "voxtral-mini-tts-2603": {
         "characters": 16.0
+      }
+    }
+  },
+  "pockettts": {
+    "label": "pocket-tts (auto-hébergé)",
+    "base_url": "http://localhost:8080",
+    "requires_api_key": true,
+    "_pourquoi_url_locale": "ATTENTION : base_url pointe sur localhost pour le dev local. En production, il est OBLIGATOIRE de surcharger via RSSRESUME_PROVIDERS_FILE avec l'URL Scaleway du container, sinon les appels échoueront. Ex : {\"pockettts\": {\"base_url\": \"https://tts-engine-xxx.fr-par.scw.cloud\"}}",
+    "_pourquoi_cle_requise": "requires_api_key: true — sans POCKETTTS_API_KEY, le provider est considéré non configuré et la synthèse retombe sur espeak. C'est voluntare : en production, ne jamais déployer le container sans authentification. En local, mettre n'importe quelle valeur dans POCKETTTS_API_KEY (le serveur local sans TTS_API_KEY ne la vérifie pas).",
+    "actions": {},
+    "tts": {
+      "_pourquoi_mp3": "Le serveur tts-engine convertit le WAV natif de pocket-tts en MP3 64k mono via ffmpeg (présent dans l'image Docker). RSSResume n'a ainsi aucune dépendance audio à ajouter — la conversion est côté serveur. Le MP3 est ~10× plus léger que le WAV pour les pièces jointes email.",
+      "model": "pocket-tts",
+      "voice": "default",
+      "format": "mp3",
+      "_pourquoi_pas_d_instructions": "pocket-tts ne prend pas de consignes de diction : la voix est fixée par TTS_VOICE_PATH au démarrage du container, et le texte est lu tel quel.",
+      "_pourquoi_pas_de_input_limit": "Le serveur découpe lui-même le texte en phrases pour la synthèse. Pas de plafond côté appelant."
+    },
+    "prices": {
+      "pocket-tts": {
+        "_pourquoi": "Coût symbolique basé sur la facture Scaleway réelle : ~1,5 €/mois pour un container serverless actif ~45 h/mois (1,5 h/jour, min-scale=0). Volume : 10 digests/jour × 6 min audio × 30 jours = 1 800 min audio/mois ≈ 405 000 tokens (ratio 4 caractères/token). Règle de 3 : 1,5 € / 405 000 tokens = 3,7 €/M tokens ≈ 4,0 $/M tokens (taux 1 € = 1,08 $). Soit ~1 $/M caractères — 16× moins cher que Mistral voxtral (16 $/M caractères = 64 $/M tokens équivalent). À ajuster si la facture Scaleway ou le volume changent.",
+        "input": 4.0
       }
     }
   }
