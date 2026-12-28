@@ -76,7 +76,13 @@ def build_service(
             # Et le régime de sécurité du même document, qui dit qui écoute ce détail.
             securite=config.securite,
         ),
-        audio_generator=AudioGenerator(llm.for_action(providers.TTS)),
+        # Le username est passé pour le routage TTS par profil :
+        # RSSRESUME_TTS_PROVIDER_MAP (ex. adrib:pockettts) route ce profil vers
+        # le moteur pocket-tts auto-hébergé, les autres restent sur le fournisseur
+        # déclaré par RSSRESUME_TTS_PROVIDER.
+        audio_generator=AudioGenerator(
+            llm.for_action(providers.TTS, username=config.username)
+        ),
         email_sender=mail.sender(config),
         ephemeride_service=ephemeride.EphemerideService(
             llm.for_action(providers.EPHEMERIDE)

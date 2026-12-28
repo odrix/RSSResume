@@ -39,6 +39,12 @@ ENV_PROVIDER_TEMPLATE = "RSSRESUME_{action}_PROVIDER"
 ENV_API_KEY_TEMPLATE = "{provider}_API_KEY"
 ENV_PROVIDERS_FILE = "RSSRESUME_PROVIDERS_FILE"
 
+#: Routage du fournisseur TTS par profil : `RSSRESUME_TTS_PROVIDER_MAP` au format
+#: `username:fournisseur,username:fournisseur,…`. Le profil listé utilise le fournisseur
+#: indiqué ; les autres retombent sur `RSSRESUME_TTS_PROVIDER` (ou le défaut).
+#: Ex. `adrib:pockettts` route adrib vers le moteur pocket-tts auto-hébergé.
+ENV_TTS_PROVIDER_MAP = "RSSRESUME_TTS_PROVIDER_MAP"
+
 BUILTIN_PATH = pathlib.Path(__file__).with_name("providers.json")
 
 
@@ -92,11 +98,17 @@ class Settings:
     calls: dict[str, Call]
     voice: Voice
     prices: dict[str, dict[str, float]]
+    #: Certains fournisseurs auto-hébergés (pockettts) n'ont pas de clé d'API :
+    #: l'URL du serveur suffit. Ils déclarent `"requires_api_key": false` dans
+    #: providers.json, et `configured` ne exige alors que l'URL.
+    requires_api_key: bool = True
 
     @property
     def configured(self) -> bool:
-        """Vrai si l'appel est possible : une URL et une clé."""
-        return bool(self.base_url and self.api_key)
+        """Vrai si l'appel est possible : une URL, et une clé si le fournisseur en demande une."""
+        if not self.base_url:
+            return False
+        return not self.requires_api_key or bool(self.api_key)
 
     def call(self, action: str) -> Call:
         try:
@@ -173,6 +185,7 @@ def settings(name: str | None = None) -> Settings:
         label=str(block.get("label") or name),
         base_url=str(block.get("base_url") or "").rstrip("/"),
         api_key=_env(ENV_API_KEY_TEMPLATE.format(provider=name.upper())),
+        requires_api_key=bool(block.get("requires_api_key", True)),
         calls={
             action: Call(
                 action=action,
@@ -206,8 +219,41 @@ def settings(name: str | None = None) -> Settings:
     )
 
 
-def chosen(action: str) -> str:
-    """Le fournisseur d'une action : le sien, celui de toutes, ou le défaut."""
+def _tts_provider_map() -> dict[str, str]:
+    """Le routage TTS par profil, lu dans `RSSRESUME_TTS_PROVIDER_MAP`.
+
+    Format : `username:fournisseur,username:fournisseur,…`.
+    Les espaces autour des noms et des fournisseurs sont ignorés, la casse aussi.
+    Une entrée mal formée (sans `:`) est ignorée plutôt que de faire échouer le
+    lancement : le profil concerné retombe sur le fournisseur par défaut.
+    """
+    brut = _env(ENV_TTS_PROVIDER_MAP)
+    if not brut:
+        return {}
+    routage: dict[str, str] = {}
+    for entree in brut.split(","):
+        entree = entree.strip()
+        if not entree or ":" not in entree:
+            continue
+        username, _, fournisseur = entree.partition(":")
+        username = username.strip().lower()
+        fournisseur = fournisseur.strip().lower()
+        if username and fournisseur:
+            routage[username] = fournisseur
+    return routage
+
+
+def chosen(action: str, username: str | None = None) -> str:
+    """Le fournisseur d'une action : le sien, celui de toutes, ou le défaut.
+
+    Pour l'action TTS uniquement, `RSSRESUME_TTS_PROVIDER_MAP` peut router un
+    profil précis vers un fournisseur dédié (ex. `adrib:pockettts`). Les autres
+    profils et les autres actions ignorent ce routage.
+    """
+    if action == TTS and username:
+        routage = _tts_provider_map()
+        if username.strip().lower() in routage:
+            return routage[username.strip().lower()]
     return (
         _env(ENV_PROVIDER_TEMPLATE.format(action=action.upper()))
         or _env(ENV_PROVIDER)

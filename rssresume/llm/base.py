@@ -250,13 +250,15 @@ class LLMProvider:
         Rejoué sur un échec passager : un 429 ou un 502 du fournisseur ne doit pas coûter
         la journée. Le détail du réessai est dans `tools/http.py`.
         """
+        headers = {"Content-Type": "application/json"}
+        # Les fournisseurs auto-hébergés (pockettts) n'ont pas de clé d'API :
+        # on n'envoie pas d'en-tête Authorization dans ce cas.
+        if self._settings.requires_api_key and self._settings.api_key:
+            headers["Authorization"] = f"Bearer {self._settings.api_key}"
         request = urllib.request.Request(
             f"{self._settings.base_url}{path}",
             data=json.dumps(payload).encode(),
-            headers={
-                "Authorization": f"Bearer {self._settings.api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
         )
 
         def _envoyer() -> bytes:
@@ -330,11 +332,12 @@ def adapters() -> dict[str, type[LLMProvider]]:
     Import local : les sous-classes importent ce module pour en hériter, donc les
     charger au niveau du module ferait un cycle.
     """
-    from rssresume.llm import mistral, openai
+    from rssresume.llm import mistral, openai, pockettts
 
     return {
         openai.OpenAIProvider.NAME: openai.OpenAIProvider,
         mistral.MistralProvider.NAME: mistral.MistralProvider,
+        pockettts.PocketTTsProvider.NAME: pockettts.PocketTTsProvider,
     }
 
 
@@ -354,12 +357,15 @@ def build(settings: Settings) -> LLMProvider:
     return classes[settings.name](settings)
 
 
-def for_action(action: str) -> LLMProvider | None:
+def for_action(action: str, username: str | None = None) -> LLMProvider | None:
     """Le fournisseur d'une action, `None` si sa clé d'API est absente.
 
     `None` n'est pas une erreur : c'est ce qui fait retomber le résumé sur l'extractif
     local et la synthèse sur `espeak`. Chaque action a son fournisseur, donc sa propre
     clé, une action sans clé n'emprunte jamais celle d'une autre.
-    """
-    settings = providers.settings(providers.chosen(action))
+
+    `username` ne sert que pour l'action TTS : `RSSRESUME_TTS_PROVIDER_MAP` peut
+    router un profil précis vers un fournisseur dédié (ex. `adrib:pockettts`).
+    """ 
+    settings = providers.settings(providers.chosen(action, username=username))
     return build(settings) if settings.configured else None

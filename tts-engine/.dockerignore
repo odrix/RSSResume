@@ -1,0 +1,12 @@
+# Fichiers à exclure du build Docker (cas présent dans tts-engine/)
+__pycache__/
+*.pyc
+*.pyo
+*.wav
+*.mp3
+.env
+.venv/
+venv/
+.pytest_cache/
+Tests/
+tests/
