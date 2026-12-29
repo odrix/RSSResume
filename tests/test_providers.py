@@ -4,6 +4,7 @@ L'environnement ne porte que deux choses : quel fournisseur pour quelle action, 
 les clés d'API. Tout le reste sort de `providers.json`.
 """
 
+import dataclasses
 import json
 import os
 import pathlib
@@ -15,6 +16,7 @@ from rssresume import llm
 from rssresume.llm import providers
 from rssresume.llm.mistral import MistralProvider
 from rssresume.llm.openai import OpenAIProvider
+from rssresume.llm.pockettts import PocketTTsProvider
 
 
 class ChoiceTests(unittest.TestCase):
@@ -44,12 +46,76 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual("openai", providers.chosen(providers.DIGEST))
 
 
+class TtsRoutingTests(unittest.TestCase):
+    """Le routage TTS par profil : `RSSRESUME_TTS_PROVIDER_MAP` (ex. adrib:pockettts)."""
+
+    @mock.patch.dict(os.environ, {"RSSRESUME_TTS_PROVIDER_MAP": "adrib:pockettts"}, clear=True)
+    def test_a_routed_profile_gets_its_own_tts_provider(self):
+        self.assertEqual("pockettts", providers.chosen(providers.TTS, username="adrib"))
+
+    @mock.patch.dict(
+        os.environ,
+        {"RSSRESUME_TTS_PROVIDER_MAP": "adrib:pockettts", "RSSRESUME_TTS_PROVIDER": "mistral"},
+        clear=True,
+    )
+    def test_an_unrouted_profile_keeps_the_default_tts_provider(self):
+        self.assertEqual("mistral", providers.chosen(providers.TTS, username="bob"))
+        self.assertEqual("mistral", providers.chosen(providers.TTS))
+
+    @mock.patch.dict(os.environ, {"RSSRESUME_TTS_PROVIDER_MAP": "adrib:pockettts"}, clear=True)
+    def test_the_routing_only_touches_tts(self):
+        """Un profil routé pour la voix note et résume toujours chez le fournisseur par défaut."""
+        self.assertEqual("openai", providers.chosen(providers.SCORING, username="adrib"))
+        self.assertEqual("openai", providers.chosen(providers.DIGEST, username="adrib"))
+
+    @mock.patch.dict(os.environ, {"RSSRESUME_TTS_PROVIDER_MAP": " Adrib : PocketTTS "}, clear=True)
+    def test_the_map_parsing_ignores_case_and_spaces(self):
+        self.assertEqual({"adrib": "pockettts"}, providers._tts_provider_map())
+        self.assertEqual("pockettts", providers.chosen(providers.TTS, username="ADRIb"))
+
+    @mock.patch.dict(
+        os.environ,
+        {"RSSRESUME_TTS_PROVIDER_MAP": "adrib, bob:mistral, :pockettts, carol:, ,dave:pockettts"},
+        clear=True,
+    )
+    def test_malformed_entries_are_ignored(self):
+        """Sans `:`, sans nom ou sans fournisseur : l'entrée est ignorée, pas fatale au lancement."""
+        self.assertEqual({"bob": "mistral", "dave": "pockettts"}, providers._tts_provider_map())
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_without_the_variable_nobody_is_routed(self):
+        self.assertEqual({}, providers._tts_provider_map())
+        self.assertEqual("openai", providers.chosen(providers.TTS, username="adrib"))
+
+
 class SettingsTests(unittest.TestCase):
     @mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-openai"}, clear=True)
     def test_the_api_key_is_read_from_the_provider_named_variable(self):
         self.assertTrue(providers.settings("openai").configured)
         # Chaque fournisseur n'a que la sienne : pas d'emprunt possible.
         self.assertFalse(providers.settings("mistral").configured)
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_pockettts_requires_its_key(self):
+        """`requires_api_key: true` : sans `POCKETTTS_API_KEY`, pas de provider, repli espeak."""
+        self.assertFalse(providers.settings("pockettts").configured)
+
+    @mock.patch.dict(os.environ, {"POCKETTTS_API_KEY": "cle"}, clear=True)
+    def test_pockettts_is_configured_with_its_key(self):
+        self.assertTrue(providers.settings("pockettts").configured)
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_a_provider_without_required_key_needs_only_its_url(self):
+        """`requires_api_key: false` : l'URL du serveur auto-hébergé suffit, aucune clé."""
+        reglages = dataclasses.replace(
+            providers.settings("pockettts"), requires_api_key=False, api_key=None
+        )
+        self.assertTrue(reglages.configured)
+
+    @mock.patch.dict(os.environ, {"POCKETTTS_API_KEY": "cle"}, clear=True)
+    def test_an_empty_url_is_never_configured(self):
+        reglages = dataclasses.replace(providers.settings("pockettts"), base_url="")
+        self.assertFalse(reglages.configured)
 
     @mock.patch.dict(os.environ, {"MISTRAL_API_KEY": "cle"}, clear=True)
     def test_mistral_settings_come_from_the_json(self):
@@ -105,6 +171,16 @@ class FactoryTests(unittest.TestCase):
         self.assertIsNone(llm.for_action(providers.TTS))
         self.assertIsNotNone(llm.for_action(providers.DIGEST))
 
+    @mock.patch.dict(
+        os.environ,
+        {"RSSRESUME_TTS_PROVIDER_MAP": "adrib:pockettts", "POCKETTTS_API_KEY": "cle"},
+        clear=True,
+    )
+    def test_a_routed_profile_gets_the_pockettts_adapter(self):
+        """Bout en bout : le profil routé reçoit l'adaptateur pockettts, les autres rien."""
+        self.assertIsInstance(llm.for_action(providers.TTS, username="adrib"), PocketTTsProvider)
+        self.assertIsNone(llm.for_action(providers.TTS, username="bob"))
+
     @mock.patch.dict(os.environ, {}, clear=True)
     def test_without_any_key_nothing_is_built(self):
         for action in providers.ACTIONS:
@@ -131,7 +207,9 @@ class ProvidersFileTests(unittest.TestCase):
 
     @mock.patch.dict(os.environ, {}, clear=True)
     def test_comment_keys_are_not_providers(self):
-        self.assertEqual(["mistral", "openai"], providers.names())
+        # `_lisez_moi` est une clé de commentaire, pas un fournisseur ; pockettts,
+        # lui, est bien déclaré depuis le moteur TTS auto-hébergé.
+        self.assertEqual(["mistral", "openai", "pockettts"], providers.names())
 
 
 class DescribeTests(unittest.TestCase):

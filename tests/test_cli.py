@@ -18,6 +18,7 @@ import json
 import os
 import pathlib
 import tempfile
+import threading
 import unittest
 import uuid
 from unittest import mock
@@ -26,6 +27,7 @@ from rssresume import cli, runlog
 from rssresume.annuaire_sqlite import AnnuaireSqlite
 from rssresume.cache_scoring import CacheScoringSqlite
 from rssresume.config import AUDIO_MODE_CATEGORY, AUDIO_MODE_GLOBAL
+from rssresume.llm.pockettts import PocketTTsProvider
 from rssresume.profil import ENV_PROFIL, ENV_PROFILES_DB, ENV_PROFILES_DIR
 from rssresume.tools import console
 from tests.support import make_config
@@ -420,6 +422,62 @@ class ProfilsDbObligatoireTests(unittest.TestCase):
             from rssresume.models import Note
             cache.enregistrer("item-1", "empreinte-test", Note(9, "cyber", "angle"))
             self.assertEqual(Note(9, "cyber", "angle"), cache.note("item-1", "empreinte-test"))
+
+    def test_build_service_warms_up_the_tts_engine_at_profile_start(self):
+        """Le démarrage du profil sonde /health du moteur TTS : le cold start se paie
+        pendant le scoring, pas au moment de la synthèse."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            chemin = pathlib.Path(tmpdir) / "profils.sqlite3"
+            env = {
+                ENV_PROFILES_DB: str(chemin),
+                "RSSRESUME_TTS_PROVIDER": "pockettts",
+                "POCKETTTS_API_KEY": "cle-test",
+            }
+            config = make_config(tmpdir)
+            sonde = threading.Event()
+            reponse = mock.MagicMock()
+            reponse.__enter__.return_value.read.return_value = b"ok"
+
+            def repondre(*args, **kwargs):
+                sonde.set()
+                return reponse
+
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch("urllib.request.urlopen", side_effect=repondre) as urlopen:
+                    cli.build_service(config)
+                    # La sonde part dans un fil d'arrière-plan : on l'attend ici.
+                    self.assertTrue(sonde.wait(timeout=10), "la sonde /health n'a pas été émise")
+
+            urls = [appel.args[0].full_url for appel in urlopen.call_args_list]
+            self.assertIn("http://localhost:8080/health", urls)
+
+    def test_build_service_does_not_wait_for_the_warmup(self):
+        """Le pré-chauffage tourne en arrière-plan : un moteur qui ne répond pas ne
+        retarde pas le démarrage du run (ni la tournée des autres profils)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            chemin = pathlib.Path(tmpdir) / "profils.sqlite3"
+            env = {
+                ENV_PROFILES_DB: str(chemin),
+                "RSSRESUME_TTS_PROVIDER": "pockettts",
+                "POCKETTTS_API_KEY": "cle-test",
+            }
+            config = make_config(tmpdir)
+            sonde_lancee = threading.Event()
+            laisser_finir = threading.Event()
+
+            def warmup_bloquant(self, sleep=None):
+                sonde_lancee.set()
+                laisser_finir.wait(timeout=30)
+
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(PocketTTsProvider, "warmup", warmup_bloquant):
+                    fil = threading.Thread(target=lambda: cli.build_service(config))
+                    fil.start()
+                    self.assertTrue(sonde_lancee.wait(timeout=10), "le pré-chauffage n'a pas démarré")
+                    fil.join(timeout=10)
+                    self.assertFalse(fil.is_alive(), "build_service attend la fin du pré-chauffage")
+                    laisser_finir.set()
+                    fil.join(timeout=10)
 
 
 if __name__ == "__main__":

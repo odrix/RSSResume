@@ -7,6 +7,7 @@ import dataclasses
 import datetime as dt
 import os
 import pathlib
+import threading
 
 from rssresume import certfr, ephemeride, llm, runlog
 from rssresume.alerte import AlerteEchecs
@@ -59,6 +60,18 @@ def build_service(
         )
     cache_scoring = CacheScoringSqlite(pathlib.Path(chemin_db))
 
+    # Le fournisseur TTS du profil est résolu ici, au démarrage du run. Le username
+    # porte le routage par profil (RSSRESUME_TTS_PROVIDER_MAP, ex. adrib:pockettts) ;
+    # les autres profils restent sur RSSRESUME_TTS_PROVIDER.
+    fournisseur_tts = llm.for_action(providers.TTS, username=config.username)
+    if fournisseur_tts is not None:
+        # Le pré-chauffage part en arrière-plan, dans un fil daemon : le scoring et
+        # les résumés démarrent aussitôt pendant que le moteur auto-hébergé se
+        # réveille (cold start Scaleway), et le run n'attend jamais sa fin. Un moteur
+        # muet ne retarde donc personne ; la synthèse, plus tard, portera ses propres
+        # reprises espacées si le réveil n'a pas suffi.
+        threading.Thread(target=fournisseur_tts.warmup, daemon=True, name="tts-warmup").start()
+
     return DigestService(
         config=config,
         freshrss_client=freshrss_client,
@@ -76,13 +89,7 @@ def build_service(
             # Et le régime de sécurité du même document, qui dit qui écoute ce détail.
             securite=config.securite,
         ),
-        # Le username est passé pour le routage TTS par profil :
-        # RSSRESUME_TTS_PROVIDER_MAP (ex. adrib:pockettts) route ce profil vers
-        # le moteur pocket-tts auto-hébergé, les autres restent sur le fournisseur
-        # déclaré par RSSRESUME_TTS_PROVIDER.
-        audio_generator=AudioGenerator(
-            llm.for_action(providers.TTS, username=config.username)
-        ),
+        audio_generator=AudioGenerator(fournisseur_tts),
         email_sender=mail.sender(config),
         ephemeride_service=ephemeride.EphemerideService(
             llm.for_action(providers.EPHEMERIDE)

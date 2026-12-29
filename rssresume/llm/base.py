@@ -215,6 +215,18 @@ class LLMProvider:
         runlog.record_tts(voice.model, voice.voice, text)
         return audio
 
+    def warmup(self) -> None:
+        """Pré-chauffe le fournisseur, lancé dans un fil d'arrière-plan au démarrage du run.
+
+        Sans effet par défaut : seuls les fournisseurs dont le premier appel paie un
+        coût de démarrage (cold start d'un container scale-to-zero) la redéfinissent.
+        `cli.build_service` la lance dans un fil daemon et n'attend pas sa fin : le
+        scoring démarre pendant que le moteur se réveille. Le contrat est de ne jamais
+        lever — un pré-chauffage réseau raté se journalise, et la première vraie
+        opération portera ses propres reprises — et chaque sonde doit porter son
+        propre timeout, pour qu'une connexion qui pend ne survive pas au run.
+        """
+
     def scoring_fingerprint(self, profil: str | None = None, axes: Axes | None = None) -> str:
         """Empreinte du prompt de notation, modèle compris.
 
