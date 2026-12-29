@@ -2,11 +2,17 @@
 # Tested with Python 3.11+
 
 fastapi>=0.110.0
-uvicorn[standard]>=0.29.0
+uvicorn>=0.29.0
 pydantic>=2.6.0
 numpy>=1.26.0
 
+# Conversion WAV→MP3 côté serveur : lameenc embarque libmp3lame dans sa wheel
+# (~1 Mo), là où ffmpeg et ses codecs pesaient ~500 Mo dans l'image Docker.
+lameenc>=1.7.0
+
 # pocket-tts and its dependencies (torch, safetensors, huggingface_hub, …)
+# torch s'installe À PART, en CPU-only, depuis l'index pytorch (voir Dockerfile) :
+# le wheel PyPI par défaut est le build CUDA avec 14 paquets nvidia-* (~6 Go).
 pocket-tts>=2.0.0
 
 # IMPORTANT: pocket-tts 4.0.1 appelle tokenizer.get_vocab_size() (méthode),
