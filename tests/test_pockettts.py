@@ -14,6 +14,7 @@ from unittest import mock
 from rssresume.llm import providers
 from rssresume.llm.mistral import MistralProvider
 from rssresume.llm.pockettts import PocketTTsProvider
+from rssresume.llm.providers import Voice
 
 # Les reprises sont tracées là où elles comptent, pas déversées dans la sortie des tests.
 logging.getLogger("rssresume.llm.pockettts").setLevel(logging.CRITICAL)
@@ -102,7 +103,43 @@ class WarmupTests(unittest.TestCase):
         urlopen.assert_not_called()
 
 
+class PayloadTests(unittest.TestCase):
+    def test_speech_payload_speaks_the_server_dialect(self):
+        """`voice_id` (comme Mistral) plutôt que `voice`, et `response_format` : le
+        serveur accepte les deux et ignore la voix, fixée au démarrage du container."""
+        provider = _pockettts()
+
+        payload = provider.speech_payload(provider.voice, "Bonjour")
+
+        self.assertEqual("pocket-tts", payload["model"])
+        self.assertEqual("Bonjour", payload["input"])
+        self.assertEqual("default", payload["voice_id"])
+        self.assertEqual("mp3", payload["response_format"])
+        self.assertFalse(payload["stream"])
+
+    def test_speech_payload_honours_the_voice_settings(self):
+        provider = _pockettts()
+        voix = Voice(model="modele", voice="estelle", audio_format="wav")
+
+        payload = provider.speech_payload(voix, "Bonjour")
+
+        self.assertEqual("modele", payload["model"])
+        self.assertEqual("estelle", payload["voice_id"])
+        self.assertEqual("wav", payload["response_format"])
+
+
 class SpeechTests(unittest.TestCase):
+    def test_post_sends_the_key_in_x_api_key_not_authorization(self):
+        """Le serveur tts-engine lit `X-API-Key` ; un `Authorization: Bearer` serait ignoré."""
+        provider = _pockettts()
+        with mock.patch("urllib.request.urlopen", return_value=_Reponse(b"audio")) as urlopen:
+            provider.speak("Bonjour")
+
+        requete = urlopen.call_args.args[0]
+        self.assertEqual("cle-test", requete.headers["X-api-key"])
+        self.assertNotIn("Authorization", requete.headers)
+        self.assertEqual("application/json", requete.headers["Content-type"])
+
     def test_speech_retries_are_spaced_out_for_a_cold_start(self):
         """Un 504 de cold start est rejoué sur le calendrier espacé (3 s, 7 s, 15 s),
         pas sur le backoff rapproché des autres fournisseurs."""

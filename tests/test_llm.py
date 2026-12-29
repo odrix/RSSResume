@@ -6,6 +6,7 @@ toucher à l'environnement ni à `providers.json`. Seul le POST est coupé.
 
 import base64
 import json
+import os
 import unittest
 from unittest import mock
 
@@ -13,6 +14,7 @@ from rssresume import llm
 from rssresume.llm import providers
 from rssresume.llm.mistral import MistralProvider
 from rssresume.llm.openai import OpenAIProvider, is_reasoning_model
+from rssresume.llm.pockettts import PocketTTsProvider
 from rssresume.llm.providers import Call, Settings, Voice
 
 REPONSE = {"choices": [{"message": {"content": "  texte  "}, "finish_reason": "stop"}]}
@@ -185,6 +187,29 @@ class FactoryTests(unittest.TestCase):
 
         self.assertIn("anthropic", str(leve.exception))
         self.assertIn("openai", str(leve.exception))
+
+
+class AuthHeaderTests(unittest.TestCase):
+    def test_a_cloud_provider_sends_bearer_authorization(self):
+        """`base._post` pose `Authorization: Bearer`, jamais `X-API-Key` : le dialecte
+        cloud. pockettts redéfinit `_post` pour l'en-tête que son serveur lit."""
+        provider = make(MistralProvider)
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.read.return_value = b"{}"
+            provider._post("/chat/completions", {}, "digest")
+
+        requete = urlopen.call_args.args[0]
+        self.assertEqual("Bearer key", requete.headers["Authorization"])
+        self.assertNotIn("X-api-key", requete.headers)
+
+
+class AdapterTests(unittest.TestCase):
+    def test_pockettts_is_registered(self):
+        """L'adaptateur pockettts est enregistré : `build` le construit depuis ses réglages."""
+        self.assertIs(PocketTTsProvider, llm.adapters()["pockettts"])
+        with mock.patch.dict(os.environ, {}, clear=True):
+            provider = llm.build(providers.settings("pockettts"))
+        self.assertIsInstance(provider, PocketTTsProvider)
 
 
 class ShippedSettingsTests(unittest.TestCase):
