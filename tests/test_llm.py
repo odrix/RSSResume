@@ -251,6 +251,17 @@ class ShippedSettingsTests(unittest.TestCase):
         # `/audio/speech` n'a pas de champ pour des consignes : n'en promettons aucune.
         self.assertIsNone(voice.instructions)
 
+    def test_pockettts_ships_an_input_limit_that_fits_the_scaleway_timeout(self):
+        """Chaque requête de synthèse doit tenir dans le timeout HTTP de 300 s du
+        container Scaleway : à ~14 caractères/seconde mesurés, un plafond de
+        1000 caractères laisse une large marge. Sans plafond, un montage complet
+        part en une requête qui dépasse le timeout et échoue en 504."""
+        limite = providers.settings("pockettts").voice.input_limit
+
+        self.assertIsNotNone(limite)
+        self.assertGreater(limite, 0)
+        self.assertLessEqual(limite, 1500)
+
 
 if __name__ == "__main__":
     unittest.main()
