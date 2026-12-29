@@ -19,7 +19,7 @@ import logging
 import random
 import time
 import urllib.error
-from typing import Callable
+from typing import Callable, Sequence
 
 from rssresume.tools import console
 
@@ -48,11 +48,17 @@ def retry[T](
     label: str,
     attempts: int = ATTEMPTS,
     sleep: Callable[[float], None] | None = None,
+    delays: Sequence[float] | None = None,
 ) -> T:
     """Exécute `operation`, et la rejoue tant que l'échec est réputé passager.
 
     `sleep` est résolu à l'appel et non à la définition : c'est ce qui laisse un test
     remplacer l'attente sans patcher `time` pour tout le processus.
+
+    `delays` fixe le calendrier des attentes : l'attente après la tentative N est
+    `delays[N-1]`, tirée au sort entre sa moitié et elle-même comme le backoff ;
+    au-delà du calendrier, la dernière attente est réutilisée. Sans lui, le backoff
+    exponentiel s'applique. Un `Retry-After` du serveur garde la main dans tous les cas.
 
     L'exception d'origine ressort intacte quand les tentatives sont épuisées ou que
     l'échec ne se rejoue pas : c'est l'appelant qui sait la traduire, `LLMError` chez
@@ -63,7 +69,7 @@ def retry[T](
         try:
             return operation()
         except OSError as exc:  # `URLError` et `HTTPError` en héritent, `TimeoutError` aussi.
-            delai = _delay(exc, tentative)
+            delai = _delay(exc, tentative, delays)
             if delai is None or tentative == attempts:
                 raise
             console.detail(
@@ -83,7 +89,7 @@ def retry[T](
     raise RuntimeError(f"{label} : aucune tentative exécutée")
 
 
-def _delay(exc: OSError, tentative: int) -> float | None:
+def _delay(exc: OSError, tentative: int, delays: Sequence[float] | None = None) -> float | None:
     """Le délai avant la reprise, `None` quand l'échec ne se rejoue pas.
 
     Un serveur qui dit lui-même quand revenir a toujours raison contre notre backoff :
@@ -95,12 +101,19 @@ def _delay(exc: OSError, tentative: int) -> float | None:
         demande = _retry_after(exc)
         if demande is not None:
             return min(max(demande, 0.0), MAX_DELAY)
+    if delays:
+        # Au-delà du calendrier fixé, la dernière attente est réutilisée.
+        return _hasard(delays[min(tentative, len(delays)) - 1])
     return _backoff(tentative)
 
 
 def _backoff(tentative: int) -> float:
     """Exponentiel, à moitié tiré au sort : deux clients tombés ensemble ne reviennent pas ensemble."""
-    plafond = min(BASE_DELAY * 2 ** (tentative - 1), MAX_DELAY)
+    return _hasard(min(BASE_DELAY * 2 ** (tentative - 1), MAX_DELAY))
+
+
+def _hasard(plafond: float) -> float:
+    """Un plafond tiré au sort entre sa moitié et lui-même."""
     return plafond * (0.5 + random.random() / 2)
 
 

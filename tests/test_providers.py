@@ -131,7 +131,9 @@ class ProvidersFileTests(unittest.TestCase):
 
     @mock.patch.dict(os.environ, {}, clear=True)
     def test_comment_keys_are_not_providers(self):
-        self.assertEqual(["mistral", "openai"], providers.names())
+        # `_lisez_moi` est une clé de commentaire, pas un fournisseur ; pockettts,
+        # lui, est bien déclaré depuis le moteur TTS auto-hébergé.
+        self.assertEqual(["mistral", "openai", "pockettts"], providers.names())
 
 
 class DescribeTests(unittest.TestCase):

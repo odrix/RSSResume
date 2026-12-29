@@ -215,6 +215,15 @@ class LLMProvider:
         runlog.record_tts(voice.model, voice.voice, text)
         return audio
 
+    def warmup(self) -> None:
+        """Pré-chauffe le fournisseur au démarrage du run, avant toute opération.
+
+        Sans effet par défaut : seuls les fournisseurs dont le premier appel paie un
+        coût de démarrage (cold start d'un container scale-to-zero) la redéfinissent.
+        Le contrat est de ne jamais faire échouer le run : un pré-chauffage réseau
+        raté se journalise, et la première vraie opération portera ses propres reprises.
+        """
+
     def scoring_fingerprint(self, profil: str | None = None, axes: Axes | None = None) -> str:
         """Empreinte du prompt de notation, modèle compris.
 

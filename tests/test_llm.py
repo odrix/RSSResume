@@ -191,11 +191,18 @@ class ShippedSettingsTests(unittest.TestCase):
     """Les défauts que `providers.json` porte pour chaque fournisseur."""
 
     def test_every_provider_declares_every_action(self):
-        """Un fournisseur amputé d'une action casserait le pipeline à mi-course."""
+        """Un fournisseur amputé d'une action casserait le pipeline à mi-course.
+
+        Un fournisseur muet ne déclare aucune action de complétion : c'est le contrat
+        de pockettts, qui ne fait que la synthèse et refuse explicitement le chat
+        (`chat_payload` lève). On ne lui demande que sa voix ; un fournisseur qui
+        déclare *certaines* actions reste tenu de toutes les déclarer.
+        """
         for name in providers.names():
             reglages = providers.settings(name)
-            for action in (providers.SCORING, providers.ARTICLE, providers.DIGEST):
-                self.assertTrue(reglages.call(action).model, f"{name}/{action}")
+            if reglages.calls:
+                for action in (providers.SCORING, providers.ARTICLE, providers.DIGEST):
+                    self.assertTrue(reglages.call(action).model, f"{name}/{action}")
             self.assertTrue(reglages.voice.model, f"{name}/tts")
             self.assertTrue(reglages.voice.voice, f"{name}/tts")
 

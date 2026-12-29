@@ -421,6 +421,26 @@ class ProfilsDbObligatoireTests(unittest.TestCase):
             cache.enregistrer("item-1", "empreinte-test", Note(9, "cyber", "angle"))
             self.assertEqual(Note(9, "cyber", "angle"), cache.note("item-1", "empreinte-test"))
 
+    def test_build_service_warms_up_the_tts_engine_at_profile_start(self):
+        """Le démarrage du profil sonde /health du moteur TTS : le cold start se paie
+        pendant le scoring, pas au moment de la synthèse."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            chemin = pathlib.Path(tmpdir) / "profils.sqlite3"
+            env = {
+                ENV_PROFILES_DB: str(chemin),
+                "RSSRESUME_TTS_PROVIDER": "pockettts",
+                "POCKETTTS_API_KEY": "cle-test",
+            }
+            config = make_config(tmpdir)
+
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch("urllib.request.urlopen") as urlopen:
+                    urlopen.return_value.__enter__.return_value.read.return_value = b"ok"
+                    cli.build_service(config)
+
+            urls = [appel.args[0].full_url for appel in urlopen.call_args_list]
+            self.assertIn("http://localhost:8080/health", urls)
+
 
 if __name__ == "__main__":
     unittest.main()

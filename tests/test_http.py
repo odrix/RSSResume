@@ -124,6 +124,29 @@ class RetryTests(unittest.TestCase):
 
         self.assertEqual("ok", resultat)
 
+    def test_a_fixed_delay_schedule_is_followed(self):
+        """Un calendrier explicite fixe l'attente de chaque reprise, au hasard près."""
+        appel = Doublure(echecs=3)
+
+        _, delais = self._retry(appel, attempts=4, delays=(3.0, 7.0, 15.0))
+
+        self.assertEqual(4, appel.tentatives)
+        self.assertEqual(3, len(delais))
+        for attente, plafond in zip(delais, (3.0, 7.0, 15.0)):
+            self.assertGreaterEqual(attente, plafond / 2)
+            self.assertLessEqual(attente, plafond)
+
+    def test_beyond_the_schedule_the_last_delay_is_reused(self):
+        """Plus de tentatives que d'attentes prévues : la dernière attente tient."""
+        appel = Doublure(echecs=4)
+
+        _, delais = self._retry(appel, attempts=5, delays=(3.0,))
+
+        self.assertEqual(4, len(delais))
+        for attente in delais:
+            self.assertGreaterEqual(attente, 1.5)
+            self.assertLessEqual(attente, 3.0)
+
     def test_retry_after_in_seconds_wins_over_the_backoff(self):
         """Le serveur connaît la fenêtre de son quota mieux que notre exponentielle."""
         appel = Doublure(echecs=1, exception=http_error(429, {"Retry-After": "7"}))

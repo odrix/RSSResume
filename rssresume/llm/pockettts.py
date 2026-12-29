@@ -28,12 +28,16 @@ Pour le déploiement et les tests locaux, voir `tts-engine/README.md`.
 from __future__ import annotations
 
 import json
+import logging
 import urllib.error
 import urllib.request
+from typing import Callable
 
 from rssresume.llm.base import LLMProvider
 from rssresume.llm.providers import Call, Voice
-from rssresume.tools import http
+from rssresume.tools import console, http
+
+logger = logging.getLogger(__name__)
 
 
 class PocketTTsProvider(LLMProvider):
@@ -77,6 +81,55 @@ class PocketTTsProvider(LLMProvider):
         """Le corps de la réponse *est* le fichier audio WAV."""
         return raw
 
+    #: Les reprises de la sonde de pré-chauffage : un cold start de container
+    #: scale-to-zero se compte en dizaines de secondes, en minutes au premier
+    #: tirage de l'image. Dix tentatives au backoff de `http.retry` (1 s, 2 s,
+    #: 4 s… plafonné à 30 s) absorbent ~2 min 30 d'attente, plus la durée de
+    #: chaque sonde elle-même, que la passerelle Scaleway fait patienter.
+    WARMUP_ATTEMPTS = 10
+    #: Sonde publique du serveur tts-engine : `/health` ne répond qu'une fois le
+    #: modèle chargé (le lifespan de server.py), donc un 200 dit « prêt à synthétiser ».
+    HEALTH_PATH = "/health"
+
+    #: Le calendrier des reprises d'une synthèse : un 504 « activator request timeout »
+    #: dit que la passerelle Scaleway a lâché la requête pendant que le container
+    #: démarrait. Des reprises rapprochées tombent toutes dans la même fenêtre de
+    #: démarrage ; espacées (3 s, 7 s, 15 s), elles laissent au cold start le temps de
+    #: finir, et la dernière trouve le moteur chaud. Quatre tentatives, trois attentes.
+    TTS_ATTEMPTS = 4
+    TTS_DELAYS = (3.0, 7.0, 15.0)
+
+    def warmup(self, sleep: Callable[[float], None] | None = None) -> None:
+        """Réveille le container auto-hébergé avant la première synthèse.
+
+        Appelé au démarrage du run, pendant que le scoring et les résumés tournent :
+        quand la synthèse arrive des minutes plus tard, le cold start est déjà payé
+        et le moteur chaud. La sonde est un GET `/health` sans clé — publique côté
+        serveur — et ses reprises sont plus patientes que celles d'un appel : le but
+        est d'absorber un cold start, pas de rendre la main vite. Un échec réseau au
+        bout des tentatives ne fait pas échouer le run : il se journalise, et la
+        synthèse portera ses propres reprises.
+
+        `sleep` est injecté comme dans `http.retry` : c'est ce qui laisse un test
+        remplacer l'attente sans patcher `time` ni dormir.
+        """
+        requete = urllib.request.Request(f"{self._settings.base_url}{self.HEALTH_PATH}")
+
+        def _sonde() -> bytes:
+            with urllib.request.urlopen(requete) as response:
+                return response.read()
+
+        try:
+            http.retry(
+                _sonde,
+                f"{self.label} pré-chauffage",
+                attempts=self.WARMUP_ATTEMPTS,
+                sleep=sleep,
+            )
+        except OSError as exc:
+            logger.warning("%s pré-chauffage impossible : %s", self.label, exc)
+            console.detail(f"{self.label} : pré-chauffage impossible ({exc}), la synthèse réessaiera")
+
     def _post(self, path: str, payload: dict, label: str) -> bytes:
         """POST JSON avec la clé dans `X-API-Key`, pas dans `Authorization`.
 
@@ -99,7 +152,12 @@ class PocketTTsProvider(LLMProvider):
                 return response.read()
 
         try:
-            return http.retry(_envoyer, f"{self.label} {label}")
+            return http.retry(
+                _envoyer,
+                f"{self.label} {label}",
+                attempts=self.TTS_ATTEMPTS,
+                delays=self.TTS_DELAYS,
+            )
         except urllib.error.HTTPError as exc:
             corps = exc.read().decode("utf-8", errors="replace")
             from rssresume.llm.base import LLMError
