@@ -34,6 +34,7 @@ import io
 import os
 import pathlib
 import re
+import time
 import wave
 from contextlib import asynccontextmanager
 
@@ -261,6 +262,12 @@ def audio_speech(req: SpeechRequest) -> Response:
     if _model is None or _voice_state is None:
         raise HTTPException(status_code=503, detail="Modèle pas encore chargé.")
 
+    # Tracé dès la réception : uvicorn ne journalise l'accès qu'à la completion,
+    # donc sans cette ligne impossible de distinguer « la requête n'arrive pas »
+    # d'« elle arrive mais la génération dépasse le timeout ».
+    debut = time.monotonic()
+    print(f"[tts-engine] Synthèse demandée : {len(text)} caractères", flush=True)
+
     # Découpe les segments trop longs pour éviter les mots sautés par pocket-tts.
     text = _raccourcir_les_segments(text)
 
@@ -291,6 +298,11 @@ def audio_speech(req: SpeechRequest) -> Response:
             detail=f"Format '{fmt}' non supporté. Acceptés : mp3, wav.",
         )
 
+    print(
+        f"[tts-engine] Synthèse terminée en {time.monotonic() - debut:.1f}s : "
+        f"{len(audio_data)} octets ({fmt})",
+        flush=True,
+    )
     return Response(
         content=audio_data,
         media_type=media_type,

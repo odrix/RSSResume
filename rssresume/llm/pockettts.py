@@ -120,6 +120,9 @@ class PocketTTsProvider(LLMProvider):
         `sleep` est injecté comme dans `http.retry` : c'est ce qui laisse un test
         remplacer l'attente sans patcher `time` ni dormir.
         """
+        console.detail(
+            f"{self.label} : pré-chauffage de {self._settings.base_url}{self.HEALTH_PATH}"
+        )
         requete = urllib.request.Request(f"{self._settings.base_url}{self.HEALTH_PATH}")
 
         def _sonde() -> bytes:
@@ -168,4 +171,8 @@ class PocketTTsProvider(LLMProvider):
         except urllib.error.HTTPError as exc:
             corps = exc.read().decode("utf-8", errors="replace")
             from rssresume.llm.base import LLMError
-            raise LLMError(f"{self.label} {label} : {exc.code} {corps}") from exc
+            # L'URL figure dans l'erreur : c'est ce qui distingue, dans les logs,
+            # un mauvais routage (mauvaise base_url) d'un serveur qui ne répond pas.
+            raise LLMError(
+                f"{self.label} {label} : {exc.code} {corps} ({self._settings.base_url})"
+            ) from exc

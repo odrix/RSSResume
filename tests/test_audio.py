@@ -11,7 +11,7 @@ from rssresume.audio import AudioGenerator
 from rssresume.llm.mistral import MistralProvider
 from rssresume.llm.openai import OpenAIProvider
 from rssresume.llm.providers import Settings, Voice
-from rssresume.tools import duration
+from rssresume.tools import console, duration
 from tests.test_duration import DUREE_TRAME, mp3, tag_id3
 
 CONSIGNES = "Voix posée, débit modéré, ton sincère."
@@ -133,6 +133,16 @@ class DecoupageTests(unittest.TestCase):
         )
 
         self.assertEqual(b"debutfin", audio)
+
+    def test_each_segment_is_timed_in_the_log(self):
+        """Chaque appel est chronométré dans le journal : c'est ce qui distingue,
+        à la lecture des logs, une synthèse lente d'une requête qui n'arrive pas."""
+        with mock.patch.object(console, "detail") as detail:
+            synthesize_long(openai_provider(input_limit=60), self.TEXTE, [b"un", b"deux"])
+
+        messages = [str(appel.args[0]) for appel in detail.call_args_list]
+        self.assertTrue(any("segment 1/2" in m for m in messages), messages)
+        self.assertTrue(any("segment 2/2" in m for m in messages), messages)
 
     def test_the_id3_tag_of_a_resumed_segment_is_dropped(self):
         """Sans cela le parcours des trames s'arrête au tag, et la durée annoncée est

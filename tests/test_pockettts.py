@@ -12,6 +12,7 @@ import urllib.error
 from unittest import mock
 
 from rssresume.llm import providers
+from rssresume.llm.base import LLMError
 from rssresume.llm.mistral import MistralProvider
 from rssresume.llm.pockettts import PocketTTsProvider
 from rssresume.llm.providers import Voice
@@ -165,6 +166,18 @@ class SpeechTests(unittest.TestCase):
         for attente, plafond in zip(attentes, PocketTTsProvider.TTS_DELAYS):
             self.assertGreaterEqual(attente, plafond / 2)
             self.assertLessEqual(attente, plafond)
+
+    def test_the_error_names_the_url_it_tried(self):
+        """L'URL figure dans l'erreur finale : c'est ce qui distingue, à la lecture
+        des logs, un mauvais routage (mauvaise `base_url`) d'un serveur muet."""
+        provider = _pockettts()
+        with mock.patch("urllib.request.urlopen", side_effect=http_error(504)):
+            with mock.patch("time.sleep"):
+                with self.assertRaises(LLMError) as leve:
+                    provider.speak("Bonjour")
+
+        self.assertIn("504", str(leve.exception))
+        self.assertIn("http://localhost:8080", str(leve.exception))
 
 
 if __name__ == "__main__":

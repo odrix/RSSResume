@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import shutil
 import subprocess
+import time
 
 from rssresume.llm import LLMProvider
 from rssresume.tools import console, duration
@@ -56,7 +57,16 @@ class AudioGenerator:
         celle de la journée. Les lecteurs, eux, savent les enjamber, c'est la mesure qui
         ne le sait pas, et c'est elle qui décide si on lance l'écoute.
         """
-        segments = [self._provider.speak(morceau) for morceau in morceaux]
+        # Chaque appel est chronométré : c'est ce qui distingue, dans le journal,
+        # une synthèse lente d'une requête qui n'atteint pas le serveur.
+        segments = []
+        for rang, morceau in enumerate(morceaux, 1):
+            debut = time.monotonic()
+            segments.append(self._provider.speak(morceau))
+            console.detail(
+                f"  segment {rang}/{len(morceaux)} : {len(morceau)} car. "
+                f"en {time.monotonic() - debut:.1f}s"
+            )
         return b"".join(
             segment if rang == 0 else segment[duration.apres_id3(segment) :]
             for rang, segment in enumerate(segments)
