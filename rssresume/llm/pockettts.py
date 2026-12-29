@@ -91,6 +91,12 @@ class PocketTTsProvider(LLMProvider):
     #: modèle chargé (le lifespan de server.py), donc un 200 dit « prêt à synthétiser ».
     HEALTH_PATH = "/health"
 
+    #: Chaque sonde est bornée : si la passerelle laisse la connexion ouverte sans
+    #: répondre, `urlopen` lève `TimeoutError` au bout de ce délai — rejoué par
+    #: `http.retry` comme tout échec réseau — au lieu de pendre indéfiniment et de
+    #: survivre au run dans son fil daemon.
+    WARMUP_TIMEOUT = 30.0
+
     #: Le calendrier des reprises d'une synthèse : un 504 « activator request timeout »
     #: dit que la passerelle Scaleway a lâché la requête pendant que le container
     #: démarrait. Des reprises rapprochées tombent toutes dans la même fenêtre de
@@ -100,15 +106,16 @@ class PocketTTsProvider(LLMProvider):
     TTS_DELAYS = (3.0, 7.0, 15.0)
 
     def warmup(self, sleep: Callable[[float], None] | None = None) -> None:
-        """Réveille le container auto-hébergé avant la première synthèse.
+        """Réveille le container auto-hébergé pendant que le run tourne.
 
-        Appelé au démarrage du run, pendant que le scoring et les résumés tournent :
-        quand la synthèse arrive des minutes plus tard, le cold start est déjà payé
-        et le moteur chaud. La sonde est un GET `/health` sans clé — publique côté
-        serveur — et ses reprises sont plus patientes que celles d'un appel : le but
-        est d'absorber un cold start, pas de rendre la main vite. Un échec réseau au
-        bout des tentatives ne fait pas échouer le run : il se journalise, et la
-        synthèse portera ses propres reprises.
+        Lancé dans un fil daemon par `cli.build_service` au démarrage du profil : le
+        scoring et les résumés démarrent aussitôt, et quand la synthèse arrive des
+        minutes plus tard, le cold start est déjà payé et le moteur chaud. La sonde
+        est un GET `/health` sans clé — publique côté serveur — bornée par
+        `WARMUP_TIMEOUT`, et ses reprises sont plus patientes que celles d'un appel :
+        le but est d'absorber un cold start, pas de rendre la main vite. Un échec
+        réseau au bout des tentatives ne fait pas échouer le run : il se journalise,
+        et la synthèse portera ses propres reprises.
 
         `sleep` est injecté comme dans `http.retry` : c'est ce qui laisse un test
         remplacer l'attente sans patcher `time` ni dormir.
@@ -116,7 +123,7 @@ class PocketTTsProvider(LLMProvider):
         requete = urllib.request.Request(f"{self._settings.base_url}{self.HEALTH_PATH}")
 
         def _sonde() -> bytes:
-            with urllib.request.urlopen(requete) as response:
+            with urllib.request.urlopen(requete, timeout=self.WARMUP_TIMEOUT) as response:
                 return response.read()
 
         try:

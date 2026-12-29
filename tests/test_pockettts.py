@@ -103,6 +103,15 @@ class WarmupTests(unittest.TestCase):
         urlopen.assert_not_called()
 
 
+    def test_each_probe_carries_an_explicit_timeout(self):
+        """Une connexion qui pend est coupée au bout de `WARMUP_TIMEOUT`, pas indéfiniment."""
+        provider = _pockettts()
+        with mock.patch("urllib.request.urlopen", return_value=_Reponse()) as urlopen:
+            provider.warmup()
+
+        self.assertEqual(PocketTTsProvider.WARMUP_TIMEOUT, urlopen.call_args.kwargs["timeout"])
+
+
 class PayloadTests(unittest.TestCase):
     def test_speech_payload_speaks_the_server_dialect(self):
         """`voice_id` (comme Mistral) plutôt que `voice`, et `response_format` : le

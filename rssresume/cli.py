@@ -7,6 +7,7 @@ import dataclasses
 import datetime as dt
 import os
 import pathlib
+import threading
 
 from rssresume import certfr, ephemeride, llm, runlog
 from rssresume.alerte import AlerteEchecs
@@ -59,14 +60,17 @@ def build_service(
         )
     cache_scoring = CacheScoringSqlite(pathlib.Path(chemin_db))
 
-    # Le fournisseur TTS du profil est résolu ici, au démarrage du run : c'est le
-    # moment de pré-chauffer un moteur auto-hébergé (cold start Scaleway) pendant
-    # que le scoring et les résumés tournent, pour que la synthèse trouve chaud.
-    # Le username porte le routage par profil (RSSRESUME_TTS_PROVIDER_MAP, ex.
-    # adrib:pockettts) ; les autres profils restent sur RSSRESUME_TTS_PROVIDER.
+    # Le fournisseur TTS du profil est résolu ici, au démarrage du run. Le username
+    # porte le routage par profil (RSSRESUME_TTS_PROVIDER_MAP, ex. adrib:pockettts) ;
+    # les autres profils restent sur RSSRESUME_TTS_PROVIDER.
     fournisseur_tts = llm.for_action(providers.TTS, username=config.username)
     if fournisseur_tts is not None:
-        fournisseur_tts.warmup()
+        # Le pré-chauffage part en arrière-plan, dans un fil daemon : le scoring et
+        # les résumés démarrent aussitôt pendant que le moteur auto-hébergé se
+        # réveille (cold start Scaleway), et le run n'attend jamais sa fin. Un moteur
+        # muet ne retarde donc personne ; la synthèse, plus tard, portera ses propres
+        # reprises espacées si le réveil n'a pas suffi.
+        threading.Thread(target=fournisseur_tts.warmup, daemon=True, name="tts-warmup").start()
 
     return DigestService(
         config=config,
