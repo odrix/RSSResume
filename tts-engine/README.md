@@ -5,7 +5,7 @@ Serveur HTTP de synthèse vocale basé sur [pocket-tts](https://github.com/kyuta
 
 Le serveur expose un endpoint `POST /audio/speech` compatible avec le contrat
 `LLMProvider` de RSSResume : il reçoit du JSON et renvoie directement les octets
-audio MP3 (conversion WAV→MP3 par ffmpeg côté serveur).
+audio MP3 (conversion WAV→MP3 par lameenc côté serveur).
 
 > **Déploiement et exploitation** : voir **[EXPLOITATION.md](EXPLOITATION.md)** pour le
 > guide complet (déploiement Scaleway, mise à jour, supervision, coûts, checklist).

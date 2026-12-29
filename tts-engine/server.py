@@ -33,6 +33,7 @@ from __future__ import annotations
 import io
 import os
 import pathlib
+import re
 import wave
 from contextlib import asynccontextmanager
 
@@ -163,34 +164,91 @@ def _wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
     return buf.getvalue()
 
 
-def _wav_to_mp3(wav_data: bytes) -> bytes:
-    """Convertit un WAV en MP3 via ffmpeg (présent dans l'image Docker).
+def _wav_to_mp3(wav_data: bytes, sample_rate: int) -> bytes:
+    """Convertit un WAV en MP3 via lameenc (libmp3lame embarquée dans la wheel).
 
     Bitrate 64k mono : largement suffisant pour de la parole, et deux fois
-    plus léger que du 128k stéréo pour des pièces jointes email.
+    plus léger que du 128k stéréo pour des pièces jointes email. lameenc
+    remplace ffmpeg, qui pesait ~500 Mo dans l'image avec ses codecs.
     """
-    import subprocess
+    import lameenc
 
-    result = subprocess.run(
-        [
-            "ffmpeg", "-y",
-            "-f", "wav", "-i", "pipe:0",
-            "-codec:a", "libmp3lame",
-            "-b:a", "64k",
-            "-ac", "1",
-            "-f", "mp3",
-            "pipe:1",
-        ],
-        input=wav_data,
-        capture_output=True,
-        timeout=60,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"ffmpeg a échoué (code {result.returncode}) : "
-            f"{result.stderr.decode('utf-8', errors='replace')[:300]}"
-        )
-    return result.stdout
+    with wave.open(io.BytesIO(wav_data)) as wf:
+        pcm = wf.readframes(wf.getnframes())
+
+    encodeur = lameenc.Encoder()
+    encodeur.set_bit_rate(64)
+    encodeur.set_in_sample_rate(sample_rate)
+    encodeur.set_channels(1)
+    encodeur.set_quality(2)
+    # lameenc rend des bytearray ; Starlette exige des bytes pour le corps.
+    return bytes(encodeur.encode(pcm) + encodeur.flush())
+
+
+# ---------------------------------------------------------------------------
+# Découpage des segments trop longs.
+#
+# pocket-tts génère par chunks de MAX_TOKEN_PER_CHUNK (50) tokens. Son chunker
+# sait sous-découper une phrase longue aux virgules, mais un segment qui dépasse
+# seul la limite — identifiants CVE qui tokenisent en beaucoup de tokens,
+# énumération sans virgule… — déclenche « Chunk has N tokens (max 50),
+# generation may skip words » : des mots sont alors réellement omis de l'audio.
+# On découpe donc en amont, à la ponctuation faible d'abord puis aux mots, en
+# terminant chaque morceau par un point pour que le chunker interne le traite
+# comme une phrase à part entière. Le seuil garde une marge sous les 50 tokens
+# (le prepare_text_prompt de pocket-tts retire des caractères après nous).
+# ---------------------------------------------------------------------------
+
+_SEUIL_TOKENS_SEGMENT = 45
+# Les mêmes ponctuations que le sous-découpage interne de pocket-tts (, ; :).
+# Surtout pas le tiret : il casserait les identifiants (CVE-2026-111497).
+_PONCTUATION_FAIBLE = ",;:"
+_PONCTUATION_TERMINALE = ".!?…"
+
+
+def _nb_tokens(texte: str) -> int:
+    """Le compte de tokens du tokenizer du modèle — la même unité que le chunker."""
+    return len(_model.flow_lm.conditioner.tokenizer(texte)[0].tolist())
+
+
+def _decouter_segment(segment: str, seuil: int) -> list[str]:
+    """Découpe un segment en morceaux de ≤ seuil tokens, sans couper les mots."""
+    if _nb_tokens(segment) <= seuil or len(segment.split()) <= 1:
+        # Un mot seul qui dépasse ne se découpe pas : on le laisse tel quel.
+        return [segment]
+    morceaux = [m for m in re.split(r"(?<=[,;:])\s*", segment) if m.strip()]
+    if len(morceaux) == 1:
+        # Pas de ponctuation faible : coupe aux mots, en respectant le seuil.
+        morceaux, courant = [], ""
+        for mot in segment.split():
+            proposition = f"{courant} {mot}".strip()
+            if courant and _nb_tokens(proposition) > seuil:
+                morceaux.append(courant)
+                courant = mot
+            else:
+                courant = proposition
+        if courant:
+            morceaux.append(courant)
+    # Un morceau issu d'une virgule peut encore dépasser (suite de CVE…) : récursif.
+    resultat = []
+    for m in morceaux:
+        resultat.extend(_decouter_segment(m, seuil) if _nb_tokens(m) > seuil else [m])
+    return resultat
+
+
+def _raccourcir_les_segments(text: str) -> str:
+    """Réécrit le texte pour qu'aucun segment ne dépasse le seuil de tokens."""
+    morceaux = []
+    for phrase in re.split(r"(?<=[.!?…])\s+", text.strip()):
+        if not phrase.strip():
+            continue
+        for m in _decouter_segment(phrase, _SEUIL_TOKENS_SEGMENT):
+            m = m.strip().rstrip(_PONCTUATION_FAIBLE + " ")
+            if m and m[-1] not in _PONCTUATION_TERMINALE:
+                m += "."
+            if m:
+                morceaux.append(m)
+    return " ".join(morceaux)
 
 
 @app.post("/audio/speech", dependencies=[Security(verify_api_key)])
@@ -202,6 +260,9 @@ def audio_speech(req: SpeechRequest) -> Response:
 
     if _model is None or _voice_state is None:
         raise HTTPException(status_code=503, detail="Modèle pas encore chargé.")
+
+    # Découpe les segments trop longs pour éviter les mots sautés par pocket-tts.
+    text = _raccourcir_les_segments(text)
 
     try:
         audio = _model.generate_audio(_voice_state, text)
@@ -215,7 +276,7 @@ def audio_speech(req: SpeechRequest) -> Response:
     fmt = (req.response_format or "mp3").strip().lower()
     if fmt == "mp3":
         try:
-            audio_data = _wav_to_mp3(wav_data)
+            audio_data = _wav_to_mp3(wav_data, _model.sample_rate)
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Conversion MP3 impossible : {exc}") from exc
         media_type = "audio/mpeg"

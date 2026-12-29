@@ -9,6 +9,18 @@
 #   wheels n'existent pas pour musl. RSSResume n'a que la stdlib + tzdata, donc
 #   Alpine lui suffit ; pas nous.
 #
+# Taille de l'image : cible ≤ 2 Go, car en scale-to-zero chaque réveil sur un
+# nœud froid re-télécharge l'image depuis le registry — au-delà de ~300 s de
+# pull, l'activateur Scaleway rend un 504 au client avant que le container
+# ne démarre. Trois leviers appliqués ici :
+#   1. torch CPU-only (index pytorch) au lieu du build CUDA par défaut,
+#      qui embarquait 14 paquets nvidia-* (~6 Go installés) ;
+#   2. pas de ffmpeg : la conversion MP3 se fait par lameenc (wheel qui
+#      embarque libmp3lame), ffmpeg et ses codecs pesaient ~500 Mo ;
+#   3. l'utilisateur tts est créé AVANT les téléchargements de poids et les
+#      poids sont écrits directement en tts : un `chown -R` final dupliquait
+#      les ~700 Mo de /app/models dans une couche supplémentaire.
+#
 # Les poids du modèle sont téléchargeables AU BUILD dans /app/models, et HF_HOME
 # est positionné dessus : au cold start Scaleway, aucun téléchargement réseau,
 # le modèle charge depuis le disque local de l'image (~30 s au lieu de 2 min).
@@ -35,24 +47,32 @@
 FROM python:3.11-slim
 
 # libsndfile : décodage des fichiers audio de référence (voice cloning).
-# ffmpeg     : conversion de formats audio exotiques en wav pour le voice cloning.
 # git        : requis par huggingface_hub pour résoudre les réfs hf:// avec hash.
+# PAS de ffmpeg : voir note de tête, la conversion MP3 passe par lameenc.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libsndfile1 \
-        ffmpeg \
         git \
     && rm -rf /var/lib/apt/lists/*
 
+# Créé tôt : les poids seront écrits directement en tts (voir plus bas), ce qui
+# évite un `chown -R` final qui dupliquerait /app/models dans une nouvelle couche.
+RUN useradd -m -u 10001 tts
+
 WORKDIR /app
+RUN chown tts:tts /app
 
 # Dépendances Python d'abord : elles changent rarement, le cache Docker est préservé.
 COPY requirements.txt .
+
+# torch CPU-only d'abord : pip verra ensuite torch déjà satisfait dans
+# requirements.txt et ne tirera pas le build CUDA par défaut.
 RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
     && pip install --no-cache-dir -r requirements.txt
 
 # Code du serveur. La config pocket-tts est built-in (language="french_24l"),
 # plus besoin de copier un fichier YAML custom.
-COPY server.py .
+COPY --chown=tts:tts server.py .
 
 # ---------------------------------------------------------------------------
 # Pré-téléchargement des poids du modèle DANS l'image.
@@ -66,8 +86,12 @@ COPY server.py .
 # HF_HOME est positionné sur /app/models : huggingface_hub y déposera les poids,
 # et au runtime il les relira depuis le même chemin. Ainsi le cold start Scaleway
 # ne dépend d'aucun accès réseau sortant.
+#
+# Exécuté en tts (USER plus bas) : les fichiers sont écrits avec le bon
+# propriétaire du premier coup, sans couche de chown.
 # ---------------------------------------------------------------------------
 ENV HF_HOME=/app/models
+USER tts
 RUN python -c "\
 from pocket_tts import TTSModel; \
 m = TTSModel.load_model(language='french_24l'); \
@@ -82,10 +106,6 @@ m = TTSModel.load_model(language='french_24l'); \
 s = m.get_state_for_audio_prompt('estelle'); \
 print('Voix estelle pré-téléchargée.') \
 "
-
-# Utilisateur non-root : le container n'a pas besoin de privilèges élevés.
-RUN useradd -m -u 10001 tts && chown -R tts:tts /app
-USER tts
 
 ENV TTS_LANGUAGE=french_24l \
     TTS_VOICE=estelle \
