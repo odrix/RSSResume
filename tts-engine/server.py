@@ -14,11 +14,30 @@ Usage avec uvicorn (production) :
     uvicorn server:app --host 0.0.0.0 --port 8080
 
 Variables d'environnement :
-    TTS_LANGUAGE    : langue du modèle pocket-tts (défaut : french_24l).
-                      Doit être une config built-in pour que les voix
-                      prédéfinies fonctionnent.
-    TTS_VOICE       : nom de la voix prédéfinie du catalogue (défaut : estelle).
-                      Voix françaises : estelle (seule voix FR du catalogue).
+    TTS_LANGUAGE    : langue du modèle pocket-tts (défaut : french, le modèle
+                      distillé retenu dans test_audio/SYNTHESE.md — french_24l
+                      est 4× plus lent sans gain mesuré).
+    TTS_VOICE       : voix — nom prédéfini du catalogue (« estelle ») OU chemin
+                      (relatif au dossier du serveur, ou absolu) / URL vers un
+                      état de voix exporté (.safetensors) ou un extrait audio
+                      de référence (.wav). Défaut : voix_retenue_v928_486.safetensors,
+                      la voix v928_486 (CML-TTS fr, CC BY 4.0) retenue dans
+                      test_audio/SYNTHESE.md.
+    TTS_TEMPERATURE : température d'échantillonnage passée à load_model
+                      (défaut : 0.5, préférée à l'écoute à 0.3 — SYNTHESE.md).
+    TTS_SAMPLER_DECODE_STEPS : steps de décodage passés à load_model
+                      (défaut : 1 ; 4/8 n'apportent rien et coûtent 30-45 % de
+                      vitesse — SYNTHESE.md).
+    TTS_NORMALIZE   : normalisation du texte avant synthèse (défaut : 1).
+                      Règles déterministes, sans LLM — voir normalisation.py :
+                      nombres/dates/ordinaux/unités en toutes lettres, lexique
+                      de termes. SYNTHESE.md mesure un WER ×8 en texte brut.
+    TTS_LEXICON_PATH : chemin du lexique JSON embarqué (défaut : lexique.json
+                      à côté de server.py).
+    TTS_LEXICON_URL  : URL http(s) d'un lexique JSON téléchargé au démarrage,
+                      fusionné par-dessus le fichier (modifiable sans rebuild).
+    TTS_LEXICON_JSON : lexique JSON en ligne, fusionné en dernier (modifiable
+                      par `scw container update environment-variables`).
     TTS_API_KEY     : clé secrète exigée dans le header X-API-Key.
                       Vide = pas d'authentification (local uniquement).
     TTS_PORT        : port d'écoute (défaut : 8080)
@@ -50,17 +69,35 @@ from pydantic import BaseModel
 
 _HERE = pathlib.Path(__file__).parent
 
-# Langue du modèle pocket-tts. Utiliser la config built-in (pas un fichier
-# custom) est requis pour que les voix prédéfinies du catalogue fonctionnent.
-# Voir : pocket_tts/models/tts_model.py → get_state_for_audio_prompt()
-TTS_LANGUAGE = os.getenv("TTS_LANGUAGE", "french_24l")
+# Langue du modèle pocket-tts. « french » (distillé) est le modèle retenu dans
+# test_audio/SYNTHESE.md : french_24l est 4× plus lent (0,6× contre 2,6× temps
+# réel) sans gain mesuré, et clone très mal les voix hors distribution.
+# L'état de voix .safetensors de v928_486 a été exporté avec ce modèle : il
+# faut charger le même modèle pour l'utiliser.
+TTS_LANGUAGE = os.getenv("TTS_LANGUAGE", "french")
 
-# Voix prédéfinie du catalogue pocket-tts. Pour le français : « estelle ».
-# Autres voix françaises disponibles : aucune autre dans le catalogue par
-# défaut (estelle est la seule voix française prédéfinie).
-# Pour utiliser une voix custom (voice cloning), il faut les poids
-# « with voice cloning » qui nécessitent d'accepter les conditions HF.
-TTS_VOICE = os.getenv("TTS_VOICE", "estelle")
+# Voix : nom prédéfini du catalogue pocket-tts (« estelle ») OU chemin vers un
+# état de voix exporté (.safetensors) / extrait audio de référence (.wav) /
+# URL. Un chemin relatif est résolu contre le dossier du serveur.
+# Défaut : la voix v928_486 (CML-TTS fr, CC BY 4.0) retenue après 90 essais
+# mesurés (test_audio/SYNTHESE.md), exportée en safetensors depuis l'échantillon
+# 928_486_000075-0001 avec le modèle « french ».
+TTS_VOICE = os.getenv("TTS_VOICE", "voix_retenue_v928_486.safetensors")
+
+# Température d'échantillonnage et steps de décodage, passés à TTSModel.load_model
+# (la température se règle au chargement du modèle, pas à chaque génération).
+# Valeurs retenues dans test_audio/SYNTHESE.md : temp 0.5 (préférée à l'écoute
+# à 0.3 : 4/5 et 3/5 contre 2/5), steps 1 (4/8 n'apportent rien et coûtent
+# 30-45 % de vitesse).
+TTS_TEMPERATURE = float(os.getenv("TTS_TEMPERATURE", "0.5"))
+TTS_SAMPLER_DECODE_STEPS = int(os.getenv("TTS_SAMPLER_DECODE_STEPS", "1"))
+
+# Normalisation du texte avant synthèse (nombres, dates, unités, lexique) —
+# règles déterministes sans LLM, voir normalisation.py. Désactivable par
+# TTS_NORMALIZE=0 le temps d'un diagnostic.
+NORMALISER_ACTIF = os.getenv("TTS_NORMALIZE", "1").strip().lower() not in (
+    "0", "false", "non", "no",
+)
 
 API_KEY = os.getenv("TTS_API_KEY", "").strip()
 HOST = os.getenv("TTS_HOST", "0.0.0.0")
@@ -95,25 +132,65 @@ async def verify_api_key(key: str | None = Security(_api_key_header)) -> None:
 
 _model = None
 _voice_state = None
+_normaliseur = None
+
+
+def _resoudre_reference_voix(ref: str) -> str:
+    """Résout la référence de voix TTS_VOICE pour get_state_for_audio_prompt.
+
+    - URL (hf://, https://…) : laissée telle quelle ;
+    - chemin (absolu, ou relatif avec extension audio/.safetensors) : un chemin
+      relatif est résolu contre le dossier du serveur ;
+    - nom nu sans extension (« estelle ») : voix prédéfinie du catalogue,
+      laissée telle quelle.
+    """
+    if "://" in ref:
+        return ref
+    chemin = pathlib.Path(ref)
+    if chemin.is_absolute():
+        return ref
+    if chemin.suffix.lower() in (".safetensors", ".wav", ".mp3", ".flac", ".ogg"):
+        return str(_HERE / ref)
+    return ref
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _model, _voice_state
+    global _model, _voice_state, _normaliseur
     from pocket_tts import TTSModel
 
-    print(f"[tts-engine] Chargement du modèle (langue: {TTS_LANGUAGE}) …", flush=True)
-    _model = TTSModel.load_model(language=TTS_LANGUAGE)
+    if NORMALISER_ACTIF:
+        from normalisation import normaliseur_depuis_env
+
+        _normaliseur = normaliseur_depuis_env()
+        print(
+            f"[tts-engine] Normalisation active (lexique : "
+            f"{len(_normaliseur.mots)} termes, {len(_normaliseur.unites)} unités).",
+            flush=True,
+        )
+
+    print(
+        f"[tts-engine] Chargement du modèle (langue: {TTS_LANGUAGE}, "
+        f"température: {TTS_TEMPERATURE}, steps: {TTS_SAMPLER_DECODE_STEPS}) …",
+        flush=True,
+    )
+    _model = TTSModel.load_model(
+        language=TTS_LANGUAGE,
+        temp=TTS_TEMPERATURE,
+        sampler_decode_steps=TTS_SAMPLER_DECODE_STEPS,
+    )
     print(f"[tts-engine] Modèle chargé (sample_rate={_model.sample_rate})", flush=True)
 
-    print(f"[tts-engine] Chargement de la voix prédéfinie « {TTS_VOICE} » …", flush=True)
-    _voice_state = _model.get_state_for_audio_prompt(TTS_VOICE)
+    reference_voix = _resoudre_reference_voix(TTS_VOICE)
+    print(f"[tts-engine] Chargement de la voix « {TTS_VOICE} » …", flush=True)
+    _voice_state = _model.get_state_for_audio_prompt(reference_voix)
     print("[tts-engine] Voix prête.", flush=True)
 
     yield
 
     _model = None
     _voice_state = None
+    _normaliseur = None
 
 
 # ---------------------------------------------------------------------------
@@ -268,6 +345,19 @@ def audio_speech(req: SpeechRequest) -> Response:
     debut = time.monotonic()
     print(f"[tts-engine] Synthèse demandée : {len(text)} caractères", flush=True)
 
+    # Normalisation (nombres, dates, unités, lexique) AVANT le découpage en
+    # segments : le compte de tokens du découpage porte sur le texte verbalisé.
+    # En cas d'erreur du normaliseur, on synthétise le texte brut plutôt que
+    # de faire échouer la requête.
+    if _normaliseur is not None:
+        try:
+            texte_norme = _normaliseur.normaliser(text)
+            if texte_norme != text:
+                print(f"[tts-engine] Texte normalisé : {texte_norme[:300]}", flush=True)
+            text = texte_norme
+        except Exception as exc:
+            print(f"[tts-engine] Normalisation en échec, texte brut utilisé : {exc}", flush=True)
+
     # Découpe les segments trop longs pour éviter les mots sautés par pocket-tts.
     text = _raccourcir_les_segments(text)
 
@@ -320,5 +410,7 @@ if __name__ == "__main__":
     print(f"[tts-engine] Démarrage sur http://{HOST}:{PORT}")
     print(f"[tts-engine] Langue    : {TTS_LANGUAGE}")
     print(f"[tts-engine] Voix      : {TTS_VOICE}")
+    print(f"[tts-engine] Température : {TTS_TEMPERATURE} (steps {TTS_SAMPLER_DECODE_STEPS})")
+    print(f"[tts-engine] Normalisation : {'active' if NORMALISER_ACTIF else 'désactivée'}")
     print(f"[tts-engine] Auth      : {'requise' if API_KEY else 'désactivée (local)'}")
     uvicorn.run(app, host=HOST, port=PORT)

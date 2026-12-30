@@ -45,7 +45,7 @@ class PocketTTsProvider(LLMProvider):
 
     Le endpoint accepte le même payload qu'OpenAI (`model`, `input`, `voice`,
     `response_format`) et renvoie le fichier audio brut. Le champ `voice` est
-    ignoré côté serveur : la voix est configurée par `TTS_VOICE_PATH` dans
+    ignoré côté serveur : la voix est configurée par `TTS_VOICE` dans
     l'environnement du container.
     """
 

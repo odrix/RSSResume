@@ -70,18 +70,23 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
     && pip install --no-cache-dir -r requirements.txt
 
-# Code du serveur. La config pocket-tts est built-in (language="french_24l"),
-# plus besoin de copier un fichier YAML custom.
-COPY --chown=tts:tts server.py .
+# Code du serveur, normalisation du texte et voix retenue. La config pocket-tts
+# est built-in (language="french"), plus besoin de copier un fichier YAML custom.
+# La voix v928_486 (CML-TTS fr, CC BY 4.0) est l'état exporté en safetensors
+# retenu après 90 essais mesurés — voir test_audio/SYNTHESE.md.
+# normalisation.py + lexique.json : nombres/dates/unités en toutes lettres
+# (règles sans LLM) ; le lexique est extensible sans rebuild via
+# TTS_LEXICON_URL / TTS_LEXICON_JSON (voir normalisation.py).
+COPY --chown=tts:tts server.py normalisation.py lexique.json .
+COPY --chown=tts:tts voix_retenue_v928_486.safetensors .
 
 # ---------------------------------------------------------------------------
 # Pré-téléchargement des poids du modèle DANS l'image.
 #
-# On utilise language="french_24l" (config built-in de pocket-tts) plutôt qu'un
-# fichier de config custom : c'est ce qui débloque les voix prédéfinies du
-# catalogue (« estelle » pour le français). Un config loaded depuis un chemin
-# custom est considéré comme « custom weights » et pocket-tts refuse alors
-# les voix prédéfinies.
+# On utilise language="french" (config built-in de pocket-tts, modèle distillé
+# retenu dans test_audio/SYNTHESE.md) avec la température et les steps de
+# décodage retenus (0.5 / 1) : ce sont les paramètres avec lesquels l'état de
+# voix safetensors de v928_486 a été exporté et testé.
 #
 # HF_HOME est positionné sur /app/models : huggingface_hub y déposera les poids,
 # et au runtime il les relira depuis le même chemin. Ainsi le cold start Scaleway
@@ -94,21 +99,24 @@ ENV HF_HOME=/app/models
 USER tts
 RUN python -c "\
 from pocket_tts import TTSModel; \
-m = TTSModel.load_model(language='french_24l'); \
+m = TTSModel.load_model(language='french', temp=0.5, sampler_decode_steps=1); \
 print(f'Modèle pré-téléchargé dans /app/models (sample_rate={m.sample_rate}).') \
 "
 
-# Pré-télécharger aussi l'état de la voix prédéfinie « estelle » (français).
-# Sans cela, le premier appel devrait le télécharger depuis HF.
+# Valider au build que l'état de voix safetensors se charge avec ce modèle :
+# un état exporté avec un autre modèle (ex. french_24l) donnerait de l'audio
+# incohérent, et l'erreur doit sauter au build plutôt qu'au premier appel.
 RUN python -c "\
 from pocket_tts import TTSModel; \
-m = TTSModel.load_model(language='french_24l'); \
-s = m.get_state_for_audio_prompt('estelle'); \
-print('Voix estelle pré-téléchargée.') \
+m = TTSModel.load_model(language='french', temp=0.5, sampler_decode_steps=1); \
+s = m.get_state_for_audio_prompt('/app/voix_retenue_v928_486.safetensors'); \
+print('Voix v928_486 pré-chargée et validée.') \
 "
 
-ENV TTS_LANGUAGE=french_24l \
-    TTS_VOICE=estelle \
+ENV TTS_LANGUAGE=french \
+    TTS_VOICE=/app/voix_retenue_v928_486.safetensors \
+    TTS_TEMPERATURE=0.5 \
+    TTS_SAMPLER_DECODE_STEPS=1 \
     TTS_HOST=0.0.0.0 \
     TTS_PORT=8080 \
     HF_HOME=/app/models \

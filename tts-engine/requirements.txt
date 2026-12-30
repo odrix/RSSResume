@@ -13,7 +13,15 @@ lameenc>=1.7.0
 # pocket-tts and its dependencies (torch, safetensors, huggingface_hub, …)
 # torch s'installe À PART, en CPU-only, depuis l'index pytorch (voir Dockerfile) :
 # le wheel PyPI par défaut est le build CUDA avec 14 paquets nvidia-* (~6 Go).
-pocket-tts>=2.0.0
+# Épinglé à 4.0.1 : c'est la version des 90 essais mesurés (test_audio/SYNTHESE.md)
+# et de l'export de la voix v928_486 en safetensors — le format de l'état de
+# voix peut varier entre versions majeures de pocket-tts.
+pocket-tts==4.0.1
+
+# Normalisation du texte avant synthèse (nombres → toutes lettres, dates,
+# unités) : règles déterministes sans LLM, voir normalisation.py.
+# num2words est pur Python (~100 Ko), sans dépendance native.
+num2words>=0.5.13
 
 # IMPORTANT: pocket-tts 4.0.1 appelle tokenizer.get_vocab_size() (méthode),
 # qui a été supprimée dans tokenizers >= 0.22. On épingle à la dernière
