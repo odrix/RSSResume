@@ -70,52 +70,51 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
     && pip install --no-cache-dir -r requirements.txt
 
-# Code du serveur, normalisation du texte et voix retenue. La config pocket-tts
-# est built-in (language="french"), plus besoin de copier un fichier YAML custom.
-# La voix v928_486 (CML-TTS fr, CC BY 4.0) est l'état exporté en safetensors
-# retenu après 90 essais mesurés — voir test_audio/SYNTHESE.md.
+# Code du serveur, normalisation du texte, registre des voix nommées.
+# La config pocket-tts est built-in (language="french"), plus besoin de copier
+# un fichier YAML custom.
+# voices.json déclare les voix embarquées, chacune avec SA température :
+#   - louise  = v10177_10625 (CML-TTS fr, CC BY 4.0), voix femme en essai,
+#     temp 0.3 — voix par défaut du container :
+#   - henri   = v928_486 (CML-TTS fr, CC BY 4.0), voix homme retenue après
+#     les 90 essais mesurés (test_audio/SYNTHESE.md), temp 0.5 ;
+#   - estelle = voix prédéfinie du catalogue pocket-tts (french), temp 0.3.
+# L'appelant choisit la voix à chaque requête (champ « voice » du JSON).
 # normalisation.py + lexique.json : nombres/dates/unités en toutes lettres
 # (règles sans LLM) ; le lexique est extensible sans rebuild via
 # TTS_LEXICON_URL / TTS_LEXICON_JSON (voir normalisation.py).
-COPY --chown=tts:tts server.py normalisation.py lexique.json .
-COPY --chown=tts:tts voix_retenue_v928_486.safetensors .
+COPY --chown=tts:tts server.py normalisation.py lexique.json voices.json valider_voix.py .
+COPY --chown=tts:tts voix_retenue_v928_486.safetensors voix_v10177_10625.safetensors .
 
 # ---------------------------------------------------------------------------
-# Pré-téléchargement des poids du modèle DANS l'image.
+# Pré-téléchargement des poids du modèle DANS l'image + validation de TOUTES
+# les voix du registre.
 #
 # On utilise language="french" (config built-in de pocket-tts, modèle distillé
-# retenu dans test_audio/SYNTHESE.md) avec la température et les steps de
-# décodage retenus (0.5 / 1) : ce sont les paramètres avec lesquels l'état de
-# voix safetensors de v928_486 a été exporté et testé.
+# retenu dans test_audio/SYNTHESE.md) : c'est le modèle avec lequel les états
+# de voix safetensors de louise (v10177_10625) et henri (v928_486) ont été
+# exportés et testés.
 #
-# HF_HOME est positionné sur /app/models : huggingface_hub y déposera les poids,
-# et au runtime il les relira depuis le même chemin. Ainsi le cold start Scaleway
-# ne dépend d'aucun accès réseau sortant.
+# HF_HOME est positionné sur /app/models : huggingface_hub y déposera les poids
+# et la voix prédéfinie « estelle » (résolue en hf://…/estelle.safetensors),
+# et au runtime il les relira depuis le même chemin. Ainsi le cold start
+# Scaleway ne dépend d'aucun accès réseau sortant.
+#
+# valider_voix.py échoue le build si une voix ne se charge pas : un état
+# exporté avec un autre modèle (ex. french_24l) donnerait de l'audio
+# incohérent, et l'erreur doit sauter au build plutôt qu'au premier appel.
 #
 # Exécuté en tts (USER plus bas) : les fichiers sont écrits avec le bon
 # propriétaire du premier coup, sans couche de chown.
 # ---------------------------------------------------------------------------
 ENV HF_HOME=/app/models
 USER tts
-RUN python -c "\
-from pocket_tts import TTSModel; \
-m = TTSModel.load_model(language='french', temp=0.5, sampler_decode_steps=1); \
-print(f'Modèle pré-téléchargé dans /app/models (sample_rate={m.sample_rate}).') \
-"
+RUN python valider_voix.py
 
-# Valider au build que l'état de voix safetensors se charge avec ce modèle :
-# un état exporté avec un autre modèle (ex. french_24l) donnerait de l'audio
-# incohérent, et l'erreur doit sauter au build plutôt qu'au premier appel.
-RUN python -c "\
-from pocket_tts import TTSModel; \
-m = TTSModel.load_model(language='french', temp=0.5, sampler_decode_steps=1); \
-s = m.get_state_for_audio_prompt('/app/voix_retenue_v928_486.safetensors'); \
-print('Voix v928_486 pré-chargée et validée.') \
-"
-
+# La voix par défaut et les températures viennent de voices.json (champ
+# « defaut » et « temperature » par voix) ; TTS_DEFAULT_VOICE / TTS_VOICES_JSON
+# permettent de les surcharger sans rebuild.
 ENV TTS_LANGUAGE=french \
-    TTS_VOICE=/app/voix_retenue_v928_486.safetensors \
-    TTS_TEMPERATURE=0.5 \
     TTS_SAMPLER_DECODE_STEPS=1 \
     TTS_HOST=0.0.0.0 \
     TTS_PORT=8080 \

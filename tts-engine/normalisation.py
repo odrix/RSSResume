@@ -8,10 +8,11 @@ automatise cette écriture manuelle.
 
 Passes, dans l'ordre :
 1. lexique « mots » : remplacement de termes entiers (sigles, anglicismes…) ;
-2. identifiants CVE : « CVE-2026-82329 » → « cé vé e deux mille vingt-six
+2. identifiants CVE : « CVE-2026-82329 » → « cé vé euh deux mille vingt-six,
    quatre-vingt-deux mille trois cent vingt-neuf » (sans cette règle, les
    chiffres protégés par le regard derrière seraient lus n'importe comment —
-   mesuré WER 0,6-0,8 sur le corpus output-dl) ;
+   mesuré WER 0,6-0,8 sur le corpus output-dl ; virgule entre l'année et le
+   numéro : sans elle les deux groupes de chiffres fusionnent à la lecture) ;
    empreintes SHA : « SHA-256 » → « cha, deux cent cinquante-six » (virgule
    obligatoire, sinon « cha deux » fusionne en « chaque ») ;
    courbes crypto : « P-256 » → « pé deux cent cinquante-six » ;
@@ -224,8 +225,16 @@ class Normaliseur:
     @staticmethod
     def _remplacer_cve(m: re.Match) -> str:
         annee, numero = int(m.group(1)), int(m.group(2))
+        # « cé vé euh » comme l'entrée « CVE » du lexique : « cé vé e » seul
+        # fusionne avec le mot suivant à la lecture (mesuré : retranscrit
+        # « CV est » sur v928, contre « CVE » net avec « euh » sur v10177).
+        # Virgule entre l'année et le numéro : sans elle, les deux groupes de
+        # chiffres fusionnent (« CVE-2026-1258 » entendu « CVE 20261258 » à
+        # l'écoute ; déjà visible sur v928 : « CVE-2026-83548 » retranscrit
+        # « 202683 548 » par Whisper). Même recette que la règle SHA
+        # (« cha, … ») dont la virgule a été mesurée nécessaire.
         return (
-            f"cé vé e {num2words(annee, lang='fr')} "
+            f"cé vé euh {num2words(annee, lang='fr')}, "
             f"{num2words(numero, lang='fr')}"
         )
 

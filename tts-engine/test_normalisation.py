@@ -110,19 +110,22 @@ class TestProtections(unittest.TestCase):
 
     def test_cve_verbalise(self):
         # Mesuré sur le corpus output-dl : sans cette règle, WER 0,6-0,8
-        # (chiffres bruts lus n'importe comment).
+        # (chiffres bruts lus n'importe comment). « cé vé euh » comme le
+        # lexique (« cé vé e » seul fusionne avec le mot suivant, mesuré).
+        # Virgule entre l'année et le numéro : sans elle les groupes
+        # fusionnent (« CVE-2026-1258 » entendu « CVE 20261258 » à l'écoute).
         self.assertEqual(
             self.n.normaliser("CVE-2026-82329 reste ouvert"),
-            "cé vé e deux mille vingt-six quatre-vingt-deux mille trois cent vingt-neuf reste ouvert",
+            "cé vé euh deux mille vingt-six, quatre-vingt-deux mille trois cent vingt-neuf reste ouvert",
         )
         self.assertEqual(
             self.n.normaliser("l'avis CVE-2025-31277"),
-            "l'avis cé vé e deux mille vingt-cinq trente et un mille deux cent soixante-dix-sept",
+            "l'avis cé vé euh deux mille vingt-cinq, trente et un mille deux cent soixante-dix-sept",
         )
 
     def test_cve_seul_passe_par_le_lexique(self):
         self.assertEqual(
-            self.n.normaliser("4 CVE ce mois-ci"), "quatre cé vé e ce mois-ci"
+            self.n.normaliser("4 CVE ce mois-ci"), "quatre cé vé euh ce mois-ci"
         )
 
     def test_sha_verbalise(self):

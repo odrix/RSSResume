@@ -44,9 +44,11 @@ class PocketTTsProvider(LLMProvider):
     """Synthèse vocale via une instance pocket-tts auto-hébergée.
 
     Le endpoint accepte le même payload qu'OpenAI (`model`, `input`, `voice`,
-    `response_format`) et renvoie le fichier audio brut. Le champ `voice` est
-    ignoré côté serveur : la voix est configurée par `TTS_VOICE` dans
-    l'environnement du container.
+    `response_format`) et renvoie le fichier audio brut. Le champ `voice`/
+    `voice_id` sélectionne la voix NOMMÉE dans le registre du container
+    (voices.json côté tts-engine : louise, henri, estelle…) ; sans lui, le
+    container utilise sa voix par défaut. Une voix inconnue renvoie une 400
+    qui liste les voix disponibles.
     """
 
     NAME = "pockettts"
@@ -66,13 +68,15 @@ class PocketTTsProvider(LLMProvider):
         """Le payload attendu par le serveur tts-engine.
 
         On envoie `voice_id` (comme Mistral) plutôt que `voice` (comme OpenAI) :
-        le serveur pocket-tts accepte les deux et les ignore de toute façon,
-        la voix étant fixée au démarrage du container.
+        le serveur pocket-tts accepte les deux et les interprète comme le nom
+        de la voix dans son registre (voices.json). La valeur vient de la
+        config `tts.voice` du provider dans providers.json (« louise » par
+        défaut) ; vide, le container applique sa voix par défaut.
         """
         return {
             "model": voice.model or "pocket-tts",
             "input": text,
-            "voice_id": voice.voice or "default",
+            "voice_id": voice.voice or "",
             "response_format": voice.audio_format or "wav",
             "stream": False,
         }

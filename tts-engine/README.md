@@ -8,8 +8,16 @@ Le serveur expose un endpoint `POST /audio/speech` compatible avec le contrat
 audio MP3 (conversion WAV→MP3 par lameenc côté serveur).
 
 **Configuration retenue** (après 90 essais mesurés, voir `../test_audio/SYNTHESE.md`) :
-modèle `french` (distillé), voix **v928_486** (CML-TTS fr, CC BY 4.0) chargée depuis
-`voix_retenue_v928_486.safetensors`, **température 0.5**, `sampler-decode-steps 1`.
+modèle `french` (distillé), `sampler-decode-steps 1`. Le serveur embarque un
+**registre de voix nommées** (`voices.json`), chacune avec sa température,
+et l'appelant **choisit la voix à chaque appel** (champ `voice` du JSON) :
+
+| Voix | Origine | Température |
+|---|---|---|
+| `louise` (défaut) | v10177_10625 (CML-TTS fr, CC BY 4.0), voix femme en essai | 0.3 |
+| `henri` | v928_486 (CML-TTS fr, CC BY 4.0), voix homme retenue des 90 essais | 0.5 |
+| `estelle` | voix prédéfinie du catalogue pocket-tts (french) | 0.3 |
+
 Crédit à afficher : « Synthèse vocale : Kyutai Pocket TTS (CC BY 4.0) — voix :
 CML-TTS Dataset (CC BY 4.0), via kyutai/tts-voices ».
 
@@ -23,7 +31,10 @@ CML-TTS Dataset (CC BY 4.0), via kyutai/tts-voices ».
 | `server.py` | Serveur FastAPI qui wrappe pocket-tts, avec auth par clé API et conversion MP3 |
 | `normalisation.py` | Normalisation du texte avant synthèse (nombres, dates, unités, lexique) — règles sans LLM |
 | `lexique.json` | Dictionnaire de termes et d'unités, extensible sans rebuild (voir plus bas) |
-| `voix_retenue_v928_486.safetensors` | Voix retenue v928_486 (CML-TTS fr, CC BY 4.0), exportée en safetensors — voir `../test_audio/SYNTHESE.md` |
+| `voices.json` | Registre des voix nommées (référence + température par voix, voix par défaut), surchargeable sans rebuild via `TTS_VOICES_JSON` |
+| `voix_v10177_10625.safetensors` | Voix « louise » : v10177_10625 (CML-TTS fr, CC BY 4.0), exportée en safetensors avec le modèle `french` |
+| `voix_retenue_v928_486.safetensors` | Voix « henri » : v928_486 (CML-TTS fr, CC BY 4.0), exportée en safetensors — voir `../test_audio/SYNTHESE.md` |
+| `valider_voix.py` | Valide au build (et en local) que toutes les voix du registre se chargent avec le modèle |
 | `requirements.txt` | Dépendances Python |
 | `Dockerfile` | Image pour Scaleway Serverless Container (poids pré-téléchargés) |
 | `.dockerignore` | Exclusions du build Docker |
@@ -78,8 +89,11 @@ curl http://localhost:8080/health
 | Variable | Défaut | Description |
 |---|---|---|
 | `TTS_LANGUAGE` | `french` | Langue/modèle pocket-tts (config built-in). `french` = modèle distillé retenu (SYNTHESE.md) |
-| `TTS_VOICE` | `voix_retenue_v928_486.safetensors` | Voix : nom prédéfini du catalogue (« estelle ») OU chemin (relatif au dossier du serveur, ou absolu) / URL vers un `.safetensors` exporté ou un `.wav` de référence |
-| `TTS_TEMPERATURE` | `0.5` | Température d'échantillonnage passée à `load_model` (retenue : 0.5, préférée à l'écoute à 0.3) |
+| `TTS_VOICES_PATH` | `voices.json` | Chemin du registre de voix nommées (JSON : `defaut` + `voix` avec `reference` et `temperature` par voix) |
+| `TTS_VOICES_JSON` | _(vide)_ | Registre JSON en ligne, fusionné par-dessus le fichier (modifiable sans rebuild) |
+| `TTS_DEFAULT_VOICE` | _(vide)_ | Nom de la voix par défaut, remplace le `defaut` du registre |
+| `TTS_VOICE` | `voix_retenue_v928_486.safetensors` | **Historique** : sans registre `voices.json`, voix unique servie sous le nom `default`. Avec un registre, sans effet (sauf repli de température avec `TTS_TEMPERATURE`) |
+| `TTS_TEMPERATURE` | `0.5` | Température de repli pour les voix du registre sans `temperature` déclarée, et du mode historique mono-voix. Dans le registre, la température se règle **voix par voix** |
 | `TTS_SAMPLER_DECODE_STEPS` | `1` | Steps de décodage passés à `load_model` (4/8 n'apportent rien et coûtent 30-45 % de vitesse) |
 | `TTS_NORMALIZE` | `1` | Normalisation du texte avant synthèse (nombres, dates, unités, lexique — voir section dédiée). `0` pour désactiver |
 | `TTS_LEXICON_PATH` | `lexique.json` | Chemin du lexique JSON embarqué dans l'image |
@@ -90,21 +104,48 @@ curl http://localhost:8080/health
 | `TTS_PORT` | `8080` | Port d'écoute |
 | `HF_HOME` | `~/.cache/huggingface` | Cache HuggingFace. En container : `/app/models` (poids dans l'image) |
 
-### Utiliser une autre voix
+### Choisir la voix à chaque appel
 
-`TTS_VOICE` accepte un nom prédéfini du catalogue, ou un chemin/URL vers un
-état de voix exporté (`.safetensors`, rechargement rapide) ou un extrait audio
-de référence (`.wav`, 5 à 30 s de parole claire) :
+Toutes les voix du registre sont pré-chargées au démarrage. L'appelant choisit
+la voix **par requête**, via le champ `voice` (ou `voice_id`) du JSON ; sans
+champ, la voix par défaut du registre est utilisée :
 
 ```bash
-TTS_VOICE=/chemin/vers/ma_voix.wav python server.py
-# ou une voix exportée :
+curl -X POST http://localhost:8080/audio/speech \
+  -H "Content-Type: application/json" \
+  -d '{"input": "Bonjour, ceci est un test.", "voice": "henri"}' \
+  --output test.wav
+
+# Lister les voix disponibles (auth requise, comme /audio/speech) :
+curl http://localhost:8080/voices -H "X-API-Key: <cle>"
+# /health annonce aussi les voix chargées et la voix par défaut, sans auth.
+```
+
+Une voix inconnue renvoie une `400` qui liste les voix disponibles. Chaque voix
+a **sa température** (champ `temperature` du registre), appliquée à la
+génération — pas besoin de recharger le modèle pour en changer.
+
+### Ajouter ou modifier une voix
+
+Dans `voices.json`, chaque entrée déclare une `reference` (nom prédéfini du
+catalogue comme `estelle`, chemin relatif au dossier du serveur, chemin absolu
+ou URL vers un `.safetensors` exporté / `.wav` de référence) et sa
+`temperature`. Sans rebuild, surchargez le registre par variable d'environnement :
+
+```bash
+TTS_VOICES_JSON='{"voix":{"ma_voix":{"reference":"ma_voix.safetensors","temperature":0.3}}}' python server.py
+```
+
+Pour une voix exportée depuis un extrait audio :
+
+```bash
 pocket-tts export-voice ma_voix.wav ma_voix.safetensors --language french
-TTS_VOICE=ma_voix.safetensors python server.py
 ```
 
 Attention : un état `.safetensors` est lié au modèle avec lequel il a été
-exporté — rechargez-le avec le même `TTS_LANGUAGE` (ici `french`).
+exporté — rechargez-le avec le même `TTS_LANGUAGE` (ici `french`). Validez le
+registre après modification : `python valider_voix.py` (le build Docker
+l'exécute aussi et échoue si une voix ne se charge pas).
 
 ### Normalisation du texte (règles, sans LLM)
 
@@ -114,9 +155,11 @@ C'est ce qui avait été fait **à la main** dans les essais
 texte brut (~17 %) et normalisé (~2 %). Trois passes :
 
 1. **lexique « mots »** : termes entiers remplacés (sigles, anglicismes…) ;
-2. **identifiants CVE** : « CVE-2026-82329 » → « cé vé e deux mille vingt-six
+2. **identifiants CVE** : « CVE-2026-82329 » → « cé vé euh deux mille vingt-six,
    quatre-vingt-deux mille trois cent vingt-neuf » (règle dédiée, sinon les
-   chiffres partaient bruts — mesuré WER 0,6-0,8 sur le corpus output-dl) ;
+   chiffres partaient bruts — mesuré WER 0,6-0,8 sur le corpus output-dl ;
+   virgule entre l'année et le numéro, sinon les groupes fusionnent à la
+   lecture) ;
    **empreintes SHA** : « SHA-256 » → « cha, deux cent cinquante-six »
    (virgule obligatoire, sinon « cha deux » fusionne en « chaque ») ;
    **courbes crypto** : « P-256 » → « pé deux cent cinquante-six » ;
@@ -287,11 +330,14 @@ Scaleway (container)                    RSSResume (Dokploy/local)
 
 ### 4. Changer de voix (optionnel)
 
-La voix v928_486 est embarquée dans l'image. Pour en utiliser une autre, ajoutez
-une variable d'environnement au container :
+Les voix `louise`, `henri` et `estelle` sont embarquées dans l'image et
+sélectionnables à chaque appel (champ `voice`). Pour changer la voix par
+défaut ou en ajouter une **sans rebuild**, mettez à jour les variables
+d'environnement du container (voir EXPLOITATION.md) :
 
 ```
-TTS_VOICE=hf://votre-username/vos-voix/ma_voix.safetensors
+TTS_DEFAULT_VOICE=henri
+TTS_VOICES_JSON={"voix":{"ma_voix":{"reference":"hf://votre-username/vos-voix/ma_voix.safetensors","temperature":0.3}}}
 ```
 
 ou rebuildez l'image avec le fichier dans `tts-engine/` (voir EXPLOITATION.md).
@@ -391,11 +437,13 @@ compromis du serverless CPU.
 
 ### Le son est de mauvaise qualité
 
-- Vérifiez que `TTS_VOICE` pointe vers une voix de bonne qualité (défaut :
-  v928_486, retenue après 90 essais mesurés — `../test_audio/SYNTHESE.md`)
-- Vérifiez que `TTS_TEMPERATURE` est à `0.5` (retenue à l'écoute) et que le
-  modèle est bien `french` : un état `.safetensors` exporté avec `french`
-  donne de l'audio incohérent avec `french_24l`
+- Vérifiez que la voix demandée (champ `voice`, défaut `louise`) est une voix de
+  bonne qualité — `GET /voices` liste le registre, `/health` les voix chargées.
+  `henri` (v928_486) est la voix retenue après 90 essais mesurés
+  (`../test_audio/SYNTHESE.md`), `louise` (v10177_10625) est en essai.
+- Vérifiez la température de la voix dans `voices.json` (louise 0.3, henri 0.5,
+  estelle 0.3) et que le modèle est bien `french` : un état `.safetensors`
+  exporté avec `french` donne de l'audio incohérent avec `french_24l`
 - La normalisation du texte est **active par défaut** dans ce serveur
   (`normalisation.py`) : vérifiez `TTS_NORMALIZE=1` et la ligne de log
   « Texte normalisé : … ». En texte brut, le WER passe de ~2 % à ~17 % et

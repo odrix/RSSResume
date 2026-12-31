@@ -1,0 +1,20 @@
+{
+  "defaut": "louise",
+  "voix": {
+    "louise": {
+      "reference": "voix_v10177_10625.safetensors",
+      "temperature": 0.3,
+      "_origine": "v10177_10625 (CML-TTS fr, CC BY 4.0), échantillon 10177_10625_000134-0003, exportée avec le modèle french. Voix femme (f0 ~200 Hz), en essai — défaut du container."
+    },
+    "henri": {
+      "reference": "voix_retenue_v928_486.safetensors",
+      "temperature": 0.5,
+      "_origine": "v928_486 (CML-TTS fr, CC BY 4.0), échantillon 928_486_000075-0001, exportée avec le modèle french. Voix homme (f0 ~118 Hz), retenue après les 90 essais de test_audio/SYNTHESE.md."
+    },
+    "estelle": {
+      "reference": "estelle",
+      "temperature": 0.3,
+      "_origine": "Voix prédéfinie du catalogue pocket-tts pour le modèle french (kyutai/tts-voices, developpeuse-3.wav). Conservée en temp 0.3."
+    }
+  }
+}

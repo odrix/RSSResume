@@ -115,15 +115,16 @@ class WarmupTests(unittest.TestCase):
 
 class PayloadTests(unittest.TestCase):
     def test_speech_payload_speaks_the_server_dialect(self):
-        """`voice_id` (comme Mistral) plutôt que `voice`, et `response_format` : le
-        serveur accepte les deux et ignore la voix, fixée au démarrage du container."""
+        """`voice_id` (comme Mistral) plutôt que `voice`, et `response_format` :
+        le serveur interprète voice_id comme le nom de la voix dans son
+        registre (voices.json) — ici « louise », la voix de providers.json."""
         provider = _pockettts()
 
         payload = provider.speech_payload(provider.voice, "Bonjour")
 
         self.assertEqual("pocket-tts", payload["model"])
         self.assertEqual("Bonjour", payload["input"])
-        self.assertEqual("default", payload["voice_id"])
+        self.assertEqual("louise", payload["voice_id"])
         self.assertEqual("mp3", payload["response_format"])
         self.assertFalse(payload["stream"])
 

@@ -222,11 +222,12 @@
     "tts": {
       "_pourquoi_mp3": "Le serveur tts-engine convertit le WAV natif de pocket-tts en MP3 64k mono via lameenc (embarqué dans l'image Docker). RSSResume n'a ainsi aucune dépendance audio à ajouter — la conversion est côté serveur. Le MP3 est ~10× plus léger que le WAV pour les pièces jointes email.",
       "model": "pocket-tts",
-      "voice": "default",
+      "voice": "louise",
+      "_pourquoi_voice": "Nom de la voix dans le registre du container tts-engine (voices.json) : louise (v10177_10625, temp 0.3, défaut), henri (v928_486, temp 0.5), estelle (catalogue, temp 0.3). Envoyé à chaque appel dans voice_id ; le container l'honore. Une voix inconnue renvoie une 400 listant les voix disponibles.",
       "format": "mp3",
       "input_limit": 1000,
       "_pourquoi_input_limit": "La génération pocket-tts tourne à ~14 caractères/seconde sur CPU (mesuré) : un montage de digest envoyé en une seule requête dépassait le timeout HTTP de 300 s du container Scaleway, d'où un 504 à chaque tentative pendant que le serveur continuait de générer. Découper en requêtes de ~1000 caractères (~70 s chacune) laisse une large marge ; audio.py découpe aux frontières de phrases et raboute les MP3.",
-      "_pourquoi_pas_d_instructions": "pocket-tts ne prend pas de consignes de diction : la voix est fixée par TTS_VOICE_PATH au démarrage du container, et le texte est lu tel quel."
+      "_pourquoi_pas_d_instructions": "pocket-tts ne prend pas de consignes de diction : la voix se choisit par son nom dans le registre du container (champ voice ci-dessus, voices.json côté tts-engine), et le texte est lu tel quel."
     },
     "prices": {
       "pocket-tts": {
