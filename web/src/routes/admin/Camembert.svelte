@@ -85,8 +85,14 @@
 		box-shadow: var(--ombre);
 		background: var(--surface);
 		padding: 1rem;
-		min-width: 16rem;
-		flex: 1 1 16rem;
+		min-width: 20rem;
+		flex: 1 1 20rem;
+	}
+
+	/* Le titre porte le camembert : aussi gros que le titre de section qui le précède. */
+	h3 {
+		font-size: 1.6rem;
+		margin: 0 0 0.75rem;
 	}
 
 	.ensemble {
@@ -97,8 +103,8 @@
 	}
 
 	svg {
-		width: 9rem;
-		height: 9rem;
+		width: 12rem;
+		height: 12rem;
 		flex-shrink: 0;
 	}
 

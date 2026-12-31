@@ -13,6 +13,7 @@
 		type Securite
 	} from '#lib/profil.js';
 	import { triNaturel } from '#lib/journee.js';
+	import { ExtraitVoix } from '#lib/extrait.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -34,6 +35,19 @@
 	const categoriesProposees = $derived(categoriesACocher(data.categories));
 	/** La voix de repli du registre, pour libeller l'option « Par défaut ». */
 	const voixDefaut = $derived(data.voix.find((voix) => voix.defaut) ?? null);
+
+	/** L'état de l'extrait et ses transitions, testés dans #lib/extrait.svelte.test.ts ;
+	 * l'URL reste dérivée ici, réactive à la voix du profil affiché. */
+	const extrait = new ExtraitVoix();
+	/** Le nom de la voix dont l'extrait se joue : la saisie si elle a changé, sinon celle
+	 * du profil, et la voix de repli quand « Par défaut » est choisi. */
+	const nomExtrait = $derived((extrait.voixSaisie ?? source?.voix ?? '') || (voixDefaut?.nom ?? ''));
+	const urlExtrait = $derived(nomExtrait ? `/extraits/${nomExtrait}.mp3` : null);
+
+	function voixChangee(evenement: Event) {
+		extrait.voixChangee((evenement.currentTarget as HTMLSelectElement).value);
+	}
+
 	const champRefuse = $derived.by(() => {
 		if (!form || !('champ' in form) || !form.champ) return null;
 		const affiches = categoriesProposees.length ? [...CHAMPS_AFFICHES, 'categories'] : CHAMPS_AFFICHES;
@@ -423,19 +437,48 @@
 				Celle qui lira votre résumé audio. « Par défaut » suit le réglage du service
 				{voixDefaut ? ` (${voixDefaut.label})` : ''}.
 			</span>
-			<select
-				id="voix"
-				name="voix"
-				aria-invalid={erreurDe('voix') ? 'true' : undefined}
-				aria-describedby={erreurDe('voix') ? 'erreur-voix' : undefined}
-			>
-				<option value="" selected={(source?.voix ?? '') === ''}>
-					Par défaut{voixDefaut ? ` — ${voixDefaut.label}` : ''}
-				</option>
-				{#each data.voix.filter((voix) => !voix.defaut) as voix (voix.nom)}
-					<option value={voix.nom} selected={(source?.voix ?? '') === voix.nom}>{voix.label}</option>
-				{/each}
-			</select>
+			<div class="ligne-voix">
+				<select
+					id="voix"
+					name="voix"
+					onchange={voixChangee}
+					aria-invalid={erreurDe('voix') ? 'true' : undefined}
+					aria-describedby={erreurDe('voix') ? 'erreur-voix' : undefined}
+				>
+					<option value="" selected={(source?.voix ?? '') === ''}>
+						Par défaut{voixDefaut ? ` — ${voixDefaut.label}` : ''}
+					</option>
+					{#each data.voix.filter((voix) => !voix.defaut) as voix (voix.nom)}
+						<option value={voix.nom} selected={(source?.voix ?? '') === voix.nom}>{voix.label}</option>
+					{/each}
+				</select>
+				{#if urlExtrait}
+					<button
+						type="button"
+						class="secondaire extrait"
+						onclick={() => extrait.basculer(urlExtrait)}
+						aria-pressed={extrait.lectureEnCours}
+					>
+						{extrait.lectureEnCours ? 'Pause' : 'Écouter un extrait'}
+					</button>
+				{/if}
+			</div>
+			<!-- Sans JavaScript le bouton ne joue rien : l'extrait est un complément à
+			     l'écoute, jamais une étape du formulaire. -->
+			<audio
+				bind:this={extrait.audio}
+				src={urlExtrait}
+				preload="none"
+				onplay={() => extrait.lectureDemarree()}
+				onpause={() => extrait.lectureArretee()}
+				onended={() => extrait.lectureArretee()}
+				onerror={() => extrait.erreurLecture()}
+			></audio>
+			{#if extrait.absent}
+				<span class="aide">
+					Extrait indisponible pour cette voix : le fichier n'a pas encore été déposé sur le service.
+				</span>
+			{/if}
 			{#if erreurDe('voix')}<span class="erreur-champ" id="erreur-voix">{erreurDe('voix')}</span>{/if}
 		</div>
 	{/if}
@@ -506,6 +549,31 @@
 	.champ {
 		display: grid;
 		gap: 0.3rem;
+	}
+
+	/* La liste des voix et le bouton de son extrait sur une seule ligne. */
+	.ligne-voix {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+
+	.ligne-voix select {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	/* Plus petit que « Aperçu » : l'extrait est un complément, pas une action du
+	   formulaire. */
+	button.extrait {
+		padding: 0.4rem 0.7rem;
+		font-size: 0.8rem;
+		white-space: nowrap;
+	}
+
+	audio {
+		display: none;
 	}
 
 	/* Items de grilles : sans `min-width: 0`, un contenu large (textarea, boutons)

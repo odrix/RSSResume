@@ -691,7 +691,7 @@ describe('/admin, désactiver / réactiver / supprimer un compte', () => {
 		expect(env.fausseApi.redigests).toEqual([]);
 	});
 
-	it('affiche le bouton ReDigest par ligne et « ReDigest Tous » en haut du tableau', async () => {
+	it('affiche le bouton ReDigest par ligne et « ReDigest Tous » sur la ligne du sélecteur de vue', async () => {
 		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
 		await env.api.creerProfil('sanscompte', { profil: 'Veille', stack: [], email: [], prenom: '', securite: 'exploitant' });
 
@@ -699,8 +699,15 @@ describe('/admin, désactiver / réactiver / supprimer un compte', () => {
 
 		expect(html).toContain('ReDigest Tous');
 		expect(html).toContain('>ReDigest</button>');
+		// « ReDigest Tous » partage la ligne de Usage/Infos, pas une ligne à part.
+		expect(html).toContain('ligne-vues');
 		// La popup n'est là qu'au clic : pas de formulaire ?/redigest avant.
 		expect(html).not.toContain('?/redigest');
+
+		// En vue Info, l'action n'a pas de sens : le bouton disparaît.
+		const htmlInfo = rendre(await load(evenement(admin, '?vue=info')));
+		expect(htmlInfo).not.toContain('ReDigest Tous');
+		expect(htmlInfo).not.toContain('>ReDigest</button>');
 	});
 
 	it("refuse un compte inconnu, et n'est pas ouvert à un membre", async () => {
