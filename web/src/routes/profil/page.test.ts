@@ -229,6 +229,22 @@ describe('page Mon profil', () => {
 		expect(voix).toBeLessThan(html.indexOf('>Enregistrer</button>'));
 	});
 
+	it('propose « Écouter un extrait » à côté de la liste, sur la voix affichée', () => {
+		const html = rendre({ depart: { ...PROFIL, voix: 'louise' } });
+		const select = html.indexOf('name="voix"');
+		const bouton = html.indexOf('Écouter un extrait');
+		expect(bouton).toBeGreaterThan(select);
+		// Le lecteur porte la source de la voix affichée, sans rien télécharger (preload).
+		expect(html).toContain('src="/extraits/louise.mp3"');
+		expect(html).toContain('preload="none"');
+	});
+
+	it('joue l’extrait de la voix de repli quand « Par défaut » est choisi', () => {
+		const html = rendre({});
+		expect(html).toContain('src="/extraits/marie.mp3"');
+		expect(html).toContain('Écouter un extrait');
+	});
+
 	it('garde le régime de sécurité visible, juste après le profil de veille', () => {
 		const html = rendre({});
 		const profil = html.indexOf('name="profil"');

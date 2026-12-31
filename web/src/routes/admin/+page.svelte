@@ -188,14 +188,21 @@
 {#if data.onglet === 'profils'}
 	<p class="attenue">{data.lignes.length} profil(s) ou compte(s).</p>
 
-	<nav class="onglets vues" aria-label="Vues de la liste des profils">
-		<a href="/admin?vue=usage" class:actif={data.vue === 'usage'} aria-current={data.vue === 'usage' ? 'page' : undefined}>
-			Usage
-		</a>
-		<a href="/admin?vue=info" class:actif={data.vue === 'info'} aria-current={data.vue === 'info' ? 'page' : undefined}>
-			Infos
-		</a>
-	</nav>
+	<!-- Le sélecteur de vue et « ReDigest Tous » partagent une ligne : l'action reste à
+	     portée de main sans quitter le sélecteur, et n'a pas de sens en vue Info. -->
+	<div class="ligne-vues">
+		<nav class="onglets vues" aria-label="Vues de la liste des profils">
+			<a href="/admin?vue=usage" class:actif={data.vue === 'usage'} aria-current={data.vue === 'usage' ? 'page' : undefined}>
+				Usage
+			</a>
+			<a href="/admin?vue=info" class:actif={data.vue === 'info'} aria-current={data.vue === 'info' ? 'page' : undefined}>
+				Infos
+			</a>
+		</nav>
+		{#if data.vue === 'usage'}
+			<button type="button" class="redigest" onclick={() => ouvrirPopup(null)}>ReDigest Tous</button>
+		{/if}
+	</div>
 
 	{#if form?.message}
 		<p class="message erreur" role="alert">{form.message}</p>
@@ -211,12 +218,6 @@
 			Re-digest du {redigest.date} lancé pour {redigest.username ?? 'tous les profils'}{redigest.envoyer
 				? ', la lettre sera envoyée par mail'
 				: ''}. Il tourne en arrière-plan, cela prend quelques minutes.
-		</p>
-	{/if}
-
-	{#if data.vue === 'usage'}
-		<p>
-			<button type="button" class="redigest" onclick={() => ouvrirPopup(null)}>ReDigest Tous</button>
 		</p>
 	{/if}
 
@@ -520,7 +521,20 @@
 
 	/* Le sélecteur de vue de la liste des profils, sous les onglets de section. */
 	.vues {
+		margin-bottom: 0;
+	}
+
+	/* « ReDigest Tous » partage la ligne du sélecteur de vue, poussé à droite. */
+	.ligne-vues {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
 		margin-bottom: 1rem;
+	}
+
+	.ligne-vues button.redigest {
+		margin-left: auto;
 	}
 
 	/* Les valeurs tiennent sur une seule ligne : le tableau défile horizontalement

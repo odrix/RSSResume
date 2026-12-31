@@ -375,7 +375,7 @@ audio {
  * colonne restent visibles pendant le scroll (sticky ci-dessous). Sans ombre, full width. */
 .table-defile {
 	overflow: auto;
-	max-height: 75vh;
+	max-height: 90vh;
 	width: 100%;
 	border: 3px solid var(--bord);
 	margin-bottom: 2rem;

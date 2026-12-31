@@ -40,5 +40,10 @@ export const variables = defineEnvVars({
 	DATABASE_PATH: {
 		description: 'Fichier SQLite des comptes du site.',
 		schema: facultative('data/comptes.sqlite')
+	},
+	SAMPLES_DIR: {
+		description:
+			"Dossier des extraits audio de démonstration des voix (un MP3 par nom de voix), servis par GET /extraits/{nom}.mp3. Dans l'image : /data-web/samples, sur le volume.",
+		schema: facultative('data/samples')
 	}
 });
