@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GABARITS_DEMO } from '../../mock/faux-api.js';
+import { GABARITS_DEMO, VOIX_DEMO } from '../../mock/faux-api.js';
 import {
 	categoriesACocher,
 	depuisGabarit,
@@ -7,6 +7,7 @@ import {
 	depuisLignesAxes,
 	erreurSaisieProfil,
 	gabaritOfficiel,
+	libelleVoix,
 	lireFormulaireProfil,
 	neSuitQueDesAlertes,
 	PROFIL_PAR_DEFAUT,
@@ -320,5 +321,17 @@ describe('PROFIL_PAR_DEFAUT', () => {
 		const premierAxe = sansAccents.split('\n').find((ligne) => ligne.startsWith('- '));
 		expect(premierAxe).toBeDefined();
 		expect(premierAxe).not.toContain('cyber');
+	});
+});
+
+describe('libelleVoix', () => {
+	it('nomme la voix choisie par son label du registre, le nom brut si le registre ne la connaît plus', () => {
+		expect(libelleVoix(VOIX_DEMO, 'henri')).toBe('Henri (pocket-tts)');
+		expect(libelleVoix(VOIX_DEMO, 'voix-retiree')).toBe('voix-retiree');
+	});
+
+	it('dit « Par défaut » avec le label de la voix de repli quand le profil n’a pas choisi', () => {
+		expect(libelleVoix(VOIX_DEMO, '')).toBe('Par défaut — Marie (Mistral)');
+		expect(libelleVoix([], '')).toBe('Par défaut');
 	});
 });

@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 
-import { REGIMES, type ResumeProfil, type Securite } from '#lib/profil.js';
+import { REGIMES, libelleVoix, type ResumeProfil, type Securite, type Voix } from '#lib/profil.js';
 
 import { ErreurApi, type CoutsPeriode, type CoutsProfil, type Retour } from '#lib/server/api-resume.js';
 
@@ -13,6 +13,12 @@ import type { Actions, PageServerLoad } from './$types';
 type Onglet = 'profils' | 'stats' | 'retours';
 
 const ONGLETS: Onglet[] = ['profils', 'stats', 'retours'];
+
+/** Les deux vues de la liste des profils : les chiffres d'usage d'un côté, les
+ * informations du compte et du profil de l'autre. */
+type Vue = 'usage' | 'info';
+
+const VUES: Vue[] = ['usage', 'info'];
 
 const LIBELLE_PERSONNALISE = 'Personnalisé';
 const LIBELLE_SANS_GABARIT = 'N/A';
@@ -51,6 +57,9 @@ interface LigneAdmin {
 	/** Libellé du dernier gabarit appliqué pour construire le profil ; `null` quand le
 	 * profil n'en porte pas (inscription « Autre », profil écrit à la main), affiché « N/A ». */
 	profilChoisi: string | null;
+	/** La voix choisie par le profil, nom du registre ; vide quand il n'a pas choisi
+	 * (le run applique alors la voix de repli). */
+	voix: string;
 	journees7j: number;
 	journees30j: number;
 	couts7j: CoutsProfil['couts_7j'] | null;
@@ -97,6 +106,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const ongletBrut = url.searchParams.get('onglet');
 	const onglet: Onglet = (ONGLETS as string[]).includes(ongletBrut ?? '') ? (ongletBrut as Onglet) : 'profils';
+	const vueBrute = url.searchParams.get('vue');
+	const vue: Vue = (VUES as string[]).includes(vueBrute ?? '') ? (vueBrute as Vue) : 'usage';
 
 	let profils: ResumeProfil[] = [];
 	let erreur: string | null = null;
@@ -125,6 +136,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		securite: null,
 		categoriesLibelles: null,
 		profilChoisi: null,
+		voix: '',
 		journees7j: 0,
 		journees30j: 0,
 		couts7j: null,
@@ -201,6 +213,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			ligne.desactive = detail.desactive ?? false;
 			ligne.securite = detail.securite;
 			ligne.categoriesLibelles = detail.categories ?? null;
+			ligne.voix = detail.voix ?? '';
 			// Le dernier gabarit appliqué est porté par le profil lui-même : plus besoin de
 			// comparer les textes, un profil retouché garde le nom de son gabarit.
 			ligne.profilChoisi = detail.gabarit?.libelle ?? null;
@@ -270,6 +283,16 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const repartitionProfils = compter(avecProfil.map((ligne) => ligne.profilChoisi), LIBELLE_SANS_GABARIT);
 	const repartitionSecurite = compter(avecProfil.map((ligne) => ligne.securite));
+	// Le registre des voix nomme les tranches du camembert et la colonne « Voix » : une
+	// lecture qui échoue ne coûte que les libellés, les noms bruts restent affichés.
+	let voixRegistre: Voix[] = [];
+	try {
+		voixRegistre = await ctx.api.listerVoix();
+	} catch (cause) {
+		if (!(cause instanceof ErreurApi)) throw cause;
+	}
+	// Un profil sans choix compte dans « Par défaut » : c'est la voix de repli qu'il recevra.
+	const repartitionVoix = compter(avecProfil.map((ligne) => libelleVoix(voixRegistre, ligne.voix)));
 	// Le catalogue des catégories proposées, pour y répartir les profils qui suivent tout :
 	// un profil sans catégories cochées compte +1 dans chacune, jamais une tranche à part.
 	// Un catalogue ouvert (rien à cocher) ou illisible laisse ces profils hors des stats.
@@ -286,6 +309,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	return {
 		onglet,
+		vue,
 		lignes: [...lignes.values()].sort((a, b) => a.username.localeCompare(b.username)),
 		erreur,
 		inscriptions7j: comptesConfirmes.filter((compte) => compte.creeLe >= limite7).length,
@@ -300,6 +324,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		repartitionCouts30j,
 		repartitionProfils,
 		repartitionSecurite,
+		repartitionVoix,
+		voix: voixRegistre,
 		parCategorie,
 		retours,
 		erreurRetours
