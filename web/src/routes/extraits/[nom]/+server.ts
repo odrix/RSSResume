@@ -28,7 +28,9 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 		headers: {
 			'content-type': 'audio/mpeg',
 			'content-length': String(octets.byteLength),
-			'cache-control': 'public, max-age=3600'
+			// « private » et non « public » : la réponse est réservée aux connectés, un
+			// cache partagé ne doit pas la resservir à qui n'a pas de session.
+			'cache-control': 'private, max-age=3600'
 		}
 	});
 };

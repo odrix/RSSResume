@@ -40,6 +40,8 @@ describe('GET /extraits/[nom]', () => {
 			expect(reponse.status).toBe(200);
 			expect(reponse.headers.get('content-type')).toBe('audio/mpeg');
 			expect(reponse.headers.get('content-length')).toBe(String('MP3-DE-MARIE'.length));
+			// Réservé aux connectés : un cache partagé ne doit pas resservir la réponse.
+			expect(reponse.headers.get('cache-control')).toBe('private, max-age=3600');
 			expect(Buffer.from(await reponse.arrayBuffer()).toString()).toBe('MP3-DE-MARIE');
 		}
 	});

@@ -13,6 +13,7 @@
 		type Securite
 	} from '#lib/profil.js';
 	import { triNaturel } from '#lib/journee.js';
+	import { ExtraitVoix } from '#lib/extrait.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -35,37 +36,16 @@
 	/** La voix de repli du registre, pour libeller l'option « Par défaut ». */
 	const voixDefaut = $derived(data.voix.find((voix) => voix.defaut) ?? null);
 
-	/** La voix choisie dans la liste, relevée à la volée pour jouer son extrait ; `null`
-	 * tant que la liste n'a pas changé : c'est alors la voix du profil affiché. */
-	let voixSaisie = $state<string | null>(null);
+	/** L'état de l'extrait et ses transitions, testés dans #lib/extrait.svelte.test.ts ;
+	 * l'URL reste dérivée ici, réactive à la voix du profil affiché. */
+	const extrait = new ExtraitVoix();
 	/** Le nom de la voix dont l'extrait se joue : la saisie si elle a changé, sinon celle
 	 * du profil, et la voix de repli quand « Par défaut » est choisi. */
-	const nomExtrait = $derived((voixSaisie ?? source?.voix ?? '') || (voixDefaut?.nom ?? ''));
+	const nomExtrait = $derived((extrait.voixSaisie ?? source?.voix ?? '') || (voixDefaut?.nom ?? ''));
 	const urlExtrait = $derived(nomExtrait ? `/extraits/${nomExtrait}.mp3` : null);
 
-	let lecteur = $state<HTMLAudioElement | null>(null);
-	let lectureEnCours = $state(false);
-	let extraitAbsent = $state(false);
-
-	/** Changer de voix arrête l'extrait en cours : l'attribut `src` de l'audio suit la
-	 * voix choisie, et le changer interrompt la lecture en cours. */
 	function voixChangee(evenement: Event) {
-		voixSaisie = (evenement.currentTarget as HTMLSelectElement).value;
-	}
-
-	function basculerExtrait() {
-		if (!lecteur || !urlExtrait) return;
-		if (lectureEnCours) {
-			lecteur.pause();
-			return;
-		}
-		extraitAbsent = false;
-		// Un fichier absent ou illisible rejette play() et déclenche l'événement error de
-		// l'élément audio, qui affiche le message ; ce catch couvre les autres refus.
-		lecteur.play().catch(() => {
-			extraitAbsent = true;
-			lectureEnCours = false;
-		});
+		extrait.voixChangee((evenement.currentTarget as HTMLSelectElement).value);
 	}
 
 	const champRefuse = $derived.by(() => {
@@ -473,26 +453,28 @@
 					{/each}
 				</select>
 				{#if urlExtrait}
-					<button type="button" class="secondaire extrait" onclick={basculerExtrait} aria-pressed={lectureEnCours}>
-						{lectureEnCours ? 'Pause' : 'Écouter un extrait'}
+					<button
+						type="button"
+						class="secondaire extrait"
+						onclick={() => extrait.basculer(urlExtrait)}
+						aria-pressed={extrait.lectureEnCours}
+					>
+						{extrait.lectureEnCours ? 'Pause' : 'Écouter un extrait'}
 					</button>
 				{/if}
 			</div>
 			<!-- Sans JavaScript le bouton ne joue rien : l'extrait est un complément à
 			     l'écoute, jamais une étape du formulaire. -->
 			<audio
-				bind:this={lecteur}
+				bind:this={extrait.audio}
 				src={urlExtrait}
 				preload="none"
-				onplay={() => (lectureEnCours = true)}
-				onpause={() => (lectureEnCours = false)}
-				onended={() => (lectureEnCours = false)}
-				onerror={() => {
-					extraitAbsent = true;
-					lectureEnCours = false;
-				}}
+				onplay={() => extrait.lectureDemarree()}
+				onpause={() => extrait.lectureArretee()}
+				onended={() => extrait.lectureArretee()}
+				onerror={() => extrait.erreurLecture()}
 			></audio>
-			{#if extraitAbsent}
+			{#if extrait.absent}
 				<span class="aide">
 					Extrait indisponible pour cette voix : le fichier n'a pas encore été déposé sur le service.
 				</span>
