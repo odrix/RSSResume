@@ -1,10 +1,11 @@
 /**
  * Les extraits de démonstration des voix : un MP3 par voix du registre, déposés dans le
- * volume du site et servis tels quels par la route /extraits/{nom}.mp3.
+ * volume du site et servis tels quels par la route /extraits/{nom}.mp3, réservée aux
+ * personnes connectées.
  *
- * Ce ne sont pas des résumés : le même texte court est lu par toutes les voix, il n'y a
- * rien de personnel à protéger. La classe reçoit son dossier au constructeur et ne lit
- * jamais l'environnement, comme les autres collaborateurs du site.
+ * Le même texte court est lu par toutes les voix. La classe reçoit son dossier au
+ * constructeur et ne lit jamais l'environnement, comme les autres collaborateurs du
+ * site ; c'est la route qui décide qui a le droit de lire.
  */
 
 import { readFile } from 'node:fs/promises';

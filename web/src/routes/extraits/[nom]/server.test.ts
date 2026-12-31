@@ -15,8 +15,13 @@ writeFileSync(path.join(etat.dossier, 'marie.mp3'), 'MP3-DE-MARIE');
 
 const { GET } = await import('./+server.js');
 
-function evenement(nom: string) {
-	return { params: { nom } } as never;
+/** L'événement de la route : `connecte` faux simule une requête sans session. La route ne
+ * lit que la présence de `locals.utilisateur`, un objet minimale suffit. */
+function evenement(nom: string, connecte = true) {
+	return {
+		params: { nom },
+		locals: { utilisateur: connecte ? { username: 'bea' } : null }
+	} as never;
 }
 
 async function leve(promesse: unknown): Promise<unknown> {
@@ -29,7 +34,7 @@ async function leve(promesse: unknown): Promise<unknown> {
 }
 
 describe('GET /extraits/[nom]', () => {
-	it('sert le MP3 de la voix, avec ou sans le suffixe .mp3 de l’URL', async () => {
+	it('sert le MP3 de la voix à une personne connectée, avec ou sans le suffixe .mp3', async () => {
 		for (const nom of ['marie', 'marie.mp3']) {
 			const reponse = (await GET(evenement(nom))) as Response;
 			expect(reponse.status).toBe(200);
@@ -37,6 +42,12 @@ describe('GET /extraits/[nom]', () => {
 			expect(reponse.headers.get('content-length')).toBe(String('MP3-DE-MARIE'.length));
 			expect(Buffer.from(await reponse.arrayBuffer()).toString()).toBe('MP3-DE-MARIE');
 		}
+	});
+
+	it('rend 404 à qui n’est pas connecté, même pour un fichier qui existe', async () => {
+		// Le 404 ne dit pas si l'extrait existe : une sonde ne apprend rien en comparant.
+		expect(isHttpError(await leve(GET(evenement('marie', false))), 404)).toBe(true);
+		expect(isHttpError(await leve(GET(evenement('henri', false))), 404)).toBe(true);
 	});
 
 	it('rend 404 pour une voix sans fichier, un nom invalide ou un chemin', async () => {
