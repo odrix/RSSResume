@@ -240,30 +240,6 @@
 		{#if erreurDe('prenom')}<span class="erreur-champ">{erreurDe('prenom')}</span>{/if}
 	</label>
 
-	{#if data.voix.length}
-		<div class="champ">
-			<label for="voix">Voix de lecture</label>
-			<span class="aide">
-				Celle qui lira votre résumé audio. « Par défaut » suit le réglage du service
-				{voixDefaut ? ` (${voixDefaut.label})` : ''}.
-			</span>
-			<select
-				id="voix"
-				name="voix"
-				aria-invalid={erreurDe('voix') ? 'true' : undefined}
-				aria-describedby={erreurDe('voix') ? 'erreur-voix' : undefined}
-			>
-				<option value="" selected={(source?.voix ?? '') === ''}>
-					Par défaut{voixDefaut ? ` — ${voixDefaut.label}` : ''}
-				</option>
-				{#each data.voix.filter((voix) => !voix.defaut) as voix (voix.nom)}
-					<option value={voix.nom} selected={(source?.voix ?? '') === voix.nom}>{voix.label}</option>
-				{/each}
-			</select>
-			{#if erreurDe('voix')}<span class="erreur-champ" id="erreur-voix">{erreurDe('voix')}</span>{/if}
-		</div>
-	{/if}
-
 	<div class="champ">
 		<label for="profil">Profil de veille</label>
 		<span class="aide">
@@ -437,6 +413,32 @@
 		<button type="button" class="secondaire" onclick={ajouter}>Ajouter un logiciel</button>
 		{#if erreurDe('stack')}<span class="erreur-champ">{erreurDe('stack')}</span>{/if}
 	</details>
+
+	<!-- La voix se choisit en dernier : une fois le profil écrit, reste le réglage qui
+	     fera lire le résumé. -->
+	{#if data.voix.length}
+		<div class="champ">
+			<label for="voix">Voix de lecture</label>
+			<span class="aide">
+				Celle qui lira votre résumé audio. « Par défaut » suit le réglage du service
+				{voixDefaut ? ` (${voixDefaut.label})` : ''}.
+			</span>
+			<select
+				id="voix"
+				name="voix"
+				aria-invalid={erreurDe('voix') ? 'true' : undefined}
+				aria-describedby={erreurDe('voix') ? 'erreur-voix' : undefined}
+			>
+				<option value="" selected={(source?.voix ?? '') === ''}>
+					Par défaut{voixDefaut ? ` — ${voixDefaut.label}` : ''}
+				</option>
+				{#each data.voix.filter((voix) => !voix.defaut) as voix (voix.nom)}
+					<option value={voix.nom} selected={(source?.voix ?? '') === voix.nom}>{voix.label}</option>
+				{/each}
+			</select>
+			{#if erreurDe('voix')}<span class="erreur-champ" id="erreur-voix">{erreurDe('voix')}</span>{/if}
+		</div>
+	{/if}
 
 	<!-- Les adresses de réception ne se règlent plus ici : par défaut, c'est l'adresse de
 	     connexion qui reçoit le résumé. Le champ caché les resoumet telles quelles, pour que

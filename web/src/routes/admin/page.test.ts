@@ -150,10 +150,16 @@ describe('/admin, les onglets', () => {
 		const inconnu = (await load(evenement(admin, '?onglet=bidon'))) as { onglet: string };
 		expect(inconnu.onglet).toBe('profils');
 
+		// La vue de la liste : usage par défaut, info sur demande, repli sur usage.
+		expect((await load(evenement(admin))) as { vue: string }).toMatchObject({ vue: 'usage' });
+		expect((await load(evenement(admin, '?vue=info'))) as { vue: string }).toMatchObject({ vue: 'info' });
+		expect((await load(evenement(admin, '?vue=bidon'))) as { vue: string }).toMatchObject({ vue: 'usage' });
+
 		const html = rendre(await load(evenement(admin, '?onglet=stats')));
 		expect(html).toContain('href="/admin?onglet=retours"');
 		expect(html).toContain('Profils choisis');
 		expect(html).toContain('Types de sécurité');
+		expect(html).toContain('Répartition des voix');
 		expect(html).toContain('<svg');
 	});
 });
@@ -411,6 +417,7 @@ describe('/admin, les lignes et les stats', () => {
 		const data = (await load(evenement(admin, '?onglet=stats'))) as {
 			repartitionProfils: { libelle: string; nombre: number }[];
 			repartitionSecurite: { libelle: string; nombre: number }[];
+			repartitionVoix: { libelle: string; nombre: number }[];
 			parCategorie: { libelle: string; nombre: number }[];
 		};
 
@@ -422,6 +429,8 @@ describe('/admin, les lignes et les stats', () => {
 			{ libelle: 'curieux', nombre: 1 },
 			{ libelle: 'decideur', nombre: 1 }
 		]);
+		// Aucun des deux profils n'a choisi de voix : tous deux au repli du registre.
+		expect(data.repartitionVoix).toEqual([{ libelle: 'Par défaut — Marie (Mistral)', nombre: 2 }]);
 		// « Toutes les catégories » n'est plus une tranche : le profil qui suit tout le
 		// catalogue compte +1 dans chaque catégorie proposée (les publiques pour l'admin).
 		expect(data.parCategorie).toEqual([
@@ -438,18 +447,55 @@ describe('/admin, les lignes et les stats', () => {
 		expect(html).toContain('Décideur');
 	});
 
+	it('montre la voix de chaque profil dans la vue info et la répartit dans les stats', async () => {
+		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
+		await env.api.creerProfil('ada', {
+			profil: 'Veille',
+			stack: [],
+			email: [],
+			prenom: '',
+			securite: 'exploitant',
+			voix: 'henri'
+		});
+
+		const data = (await load(evenement(admin, '?vue=info'))) as {
+			lignes: { username: string; voix: string }[];
+		};
+		expect(data.lignes.find((l) => l.username === 'ada')?.voix).toBe('henri');
+		expect(data.lignes.find((l) => l.username === 'bea')?.voix).toBe('');
+
+		const html = rendre(data);
+		expect(html).toContain('Henri (pocket-tts)');
+		expect(html).toContain('Par défaut — Marie (Mistral)');
+
+		const stats = (await load(evenement(admin, '?onglet=stats'))) as {
+			repartitionVoix: { libelle: string; nombre: number }[];
+		};
+		// Triées par nombre décroissant : les deux profils sans choix d'abord.
+		expect(stats.repartitionVoix).toEqual([
+			{ libelle: 'Par défaut — Marie (Mistral)', nombre: 2 },
+			{ libelle: 'Henri (pocket-tts)', nombre: 1 }
+		]);
+	});
+
 	it('rend la liste des profils sans la colonne destinataires, avec des en-têtes triables', async () => {
 		const admin = await env.creerConfirme(EMAIL_ADMIN, 'chef');
 
 		const html = rendre(await load(evenement(admin)));
 
 		expect(html).not.toContain('Destinataires');
-		// 19 colonnes triables (toutes sauf Actions), aucune triée par défaut.
-		expect(html.match(/tri-colonne/g)).toHaveLength(19);
-		expect(html.match(/aria-sort="none"/g)).toHaveLength(19);
+		// Vue usage par défaut : 14 colonnes triables (toutes sauf Actions), aucune triée.
+		expect(html.match(/tri-colonne/g)).toHaveLength(14);
+		expect(html.match(/aria-sort="none"/g)).toHaveLength(14);
 		expect(html).not.toContain('aria-sort="ascending"');
 		// Sans tri, les lignes restent dans l'ordre du serveur (username croissant).
 		expect(html.indexOf('>bea<')).toBeLessThan(html.indexOf('>cle<'));
+
+		// Vue info : 10 colonnes triables, et le sélecteur mène aux deux vues.
+		const htmlInfo = rendre(await load(evenement(admin, '?vue=info')));
+		expect(htmlInfo.match(/tri-colonne/g)).toHaveLength(10);
+		expect(htmlInfo).toContain('href="/admin?vue=usage"');
+		expect(htmlInfo).toContain('href="/admin?vue=info"');
 	});
 });
 
@@ -478,8 +524,8 @@ describe('/admin, désactiver / réactiver / supprimer un compte', () => {
 		// La ligne du compte reste, le profil aussi (soft delete).
 		expect(env.comptes.parUsername('bea')).not.toBeNull();
 		expect((await env.api.listerProfils()).map((p) => p.username)).toContain('bea');
-		// L'admin le voit désactivé, avec le bouton réactiver.
-		const data = (await load(evenement(admin))) as { lignes: { username: string; desactive: boolean }[] };
+		// L'admin le voit désactivé dans la vue info, avec le bouton réactiver.
+		const data = (await load(evenement(admin, '?vue=info'))) as { lignes: { username: string; desactive: boolean }[] };
 		expect(data.lignes.find((l) => l.username === 'bea')?.desactive).toBe(true);
 		const html = rendre(data);
 		expect(html).toContain('désactivé');

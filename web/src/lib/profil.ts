@@ -114,6 +114,18 @@ export interface GabaritChoisi {
 	libelle: string;
 }
 
+/** Le libellé d'une voix tel que l'administration l'affiche : celui du registre, le nom
+ * brut quand le registre ne le connaît plus (une voix retirée reste nommable), et
+ * « Par défaut — … » quand le profil n'a pas choisi, avec le label de la voix de repli
+ * comme la page profil le propose. */
+export function libelleVoix(registre: Voix[], nom: string): string {
+	if (!nom) {
+		const defaut = registre.find((voix) => voix.defaut);
+		return defaut ? `Par défaut — ${defaut.label}` : 'Par défaut';
+	}
+	return registre.find((voix) => voix.nom === nom)?.label ?? nom;
+}
+
 /** Le gabarit officiel correspondant à un `metier`, avec le libellé de la liste officielle :
  * ce qui sera stocké dans le profil, pour que l'administration n'affiche que des libellés
  * du catalogue (ou « N/A »). `null` quand le métier n'est plus proposé. */

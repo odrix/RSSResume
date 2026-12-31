@@ -222,6 +222,13 @@ describe('page Mon profil', () => {
 		expect(selectionnees[0]).toContain('value="louise"');
 	});
 
+	it('place le choix de la voix en dernier, après la stack et avant les boutons', () => {
+		const html = rendre({});
+		const voix = html.indexOf('name="voix"');
+		expect(voix).toBeGreaterThan(html.indexOf('name="stack_nom"'));
+		expect(voix).toBeLessThan(html.indexOf('>Enregistrer</button>'));
+	});
+
 	it('garde le régime de sécurité visible, juste après le profil de veille', () => {
 		const html = rendre({});
 		const profil = html.indexOf('name="profil"');

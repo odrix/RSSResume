@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { LIBELLES_AVIS } from '#lib/retour.js';
-	import { REGIMES, type Securite } from '#lib/profil.js';
+	import { REGIMES, libelleVoix, type Securite } from '#lib/profil.js';
 	import Camembert from './Camembert.svelte';
 	import type { PageProps } from './$types';
 
@@ -66,11 +66,10 @@
 		valeur: (ligne: Ligne) => string | number;
 	}
 
-	const colonnes: Colonne[] = [
+	// Les deux vues de la liste : les chiffres d'usage avec le re-digest d'un côté,
+	// les informations du compte et du profil avec les actions sur le compte de l'autre.
+	const colonnesUsage: Colonne[] = [
 		{ cle: 'utilisateur', libelle: 'Utilisateur', valeur: (l) => l.username },
-		{ cle: 'compte', libelle: 'Compte', mobileCache: true, valeur: (l) => l.emailCompte ?? '' },
-		{ cle: 'profil', libelle: 'Profil', mobileCache: true, valeur: (l) => l.profilChoisi ?? 'N/A' },
-		{ cle: 'securite', libelle: 'Sécurité', valeur: (l) => (l.securite ? libelleSecurite(l.securite) : '-') },
 		// « toutes » (null) triée comme le plus grand nombre de catégories.
 		{ cle: 'categories', libelle: 'Catégories', valeur: (l) => (l.categoriesLibelles === null ? Number.MAX_SAFE_INTEGER : l.categoriesLibelles.length) },
 		{ cle: 'inscrit', libelle: 'Inscrit', mobileCache: true, valeur: (l) => l.inscritLe ?? '' },
@@ -84,10 +83,25 @@
 		{ cle: 'cout7j', libelle: 'Coût 7 j', valeur: (l) => l.couts7j?.total ?? 0 },
 		{ cle: 'cout30j', libelle: 'Coût 30 j', valeur: (l) => l.couts30j?.total ?? 0 },
 		{ cle: 'coutParResume7j', libelle: 'Coût/résumé 7 j', valeur: (l) => (l.couts7j && l.journees7j ? (l.couts7j.total ?? 0) / l.journees7j : 0) },
-		{ cle: 'coutParResume30j', libelle: 'Coût/résumé 30 j', mobileCache: true, valeur: (l) => (l.couts30j && l.journees30j ? (l.couts30j.total ?? 0) / l.journees30j : 0) },
-		{ cle: 'etatEmail', libelle: 'État email', mobileCache: true, valeur: (l) => (l.desabonne ? 'désabonné' : l.modifieLe === null ? 'sans profil' : 'actif') },
-		{ cle: 'etat', libelle: 'État', valeur: (l) => (l.desactive ? 'désactivé' : '') }
+		{ cle: 'coutParResume30j', libelle: 'Coût/résumé 30 j', mobileCache: true, valeur: (l) => (l.couts30j && l.journees30j ? (l.couts30j.total ?? 0) / l.journees30j : 0) }
 	];
+
+	const colonnesInfo: Colonne[] = [
+		{ cle: 'utilisateur', libelle: 'Utilisateur', valeur: (l) => l.username },
+		{ cle: 'compte', libelle: 'Compte', mobileCache: true, valeur: (l) => l.emailCompte ?? '' },
+		{ cle: 'profil', libelle: 'Profil', mobileCache: true, valeur: (l) => l.profilChoisi ?? 'N/A' },
+		{ cle: 'securite', libelle: 'Sécurité', valeur: (l) => (l.securite ? libelleSecurite(l.securite) : '-') },
+		{ cle: 'voix', libelle: 'Voix', valeur: (l) => (l.modifieLe === null ? '-' : libelleVoix(data.voix, l.voix)) },
+		// « toutes » (null) triée comme le plus grand nombre de catégories.
+		{ cle: 'categories', libelle: 'Catégories', valeur: (l) => (l.categoriesLibelles === null ? Number.MAX_SAFE_INTEGER : l.categoriesLibelles.length) },
+		{ cle: 'inscrit', libelle: 'Inscrit', mobileCache: true, valeur: (l) => l.inscritLe ?? '' },
+		{ cle: 'etatEmail', libelle: 'État email', mobileCache: true, valeur: (l) => (l.desabonne ? 'désabonné' : l.modifieLe === null ? 'sans profil' : 'actif') },
+		{ cle: 'etat', libelle: 'État', valeur: (l) => (l.desactive ? 'désactivé' : '') },
+		{ cle: 'cout7j', libelle: 'Coût 7 j', valeur: (l) => l.couts7j?.total ?? 0 }
+	];
+
+	// La vue demandée commande les colonnes triables et les cellules affichées.
+	const colonnesActives = $derived(data.vue === 'info' ? colonnesInfo : colonnesUsage);
 
 	let tri = $state<{ cle: string; sens: SensTri } | null>(null);
 
@@ -102,7 +116,7 @@
 	const lignesTriees = $derived.by(() => {
 		const courant = tri;
 		if (!courant) return data.lignes;
-		const colonne = colonnes.find((c) => c.cle === courant.cle);
+		const colonne = colonnesActives.find((c) => c.cle === courant.cle);
 		if (!colonne) return data.lignes;
 		const sens = courant.sens === 'asc' ? 1 : -1;
 		return [...data.lignes].sort((a, b) => {
@@ -153,8 +167,35 @@
 	</p>
 {/if}
 
+<!-- L'en-tête triable des deux vues de la liste : même bouton, mêmes flèches, seules
+     les colonnes changent. -->
+{#snippet enteteTri(colonnes: Colonne[])}
+	<tr>
+		{#each colonnes as colonne (colonne.cle)}
+			<th scope="col" class:mobile-cache={colonne.mobileCache} aria-sort={ariaSort(colonne.cle)}>
+				<button type="button" class="tri-colonne" onclick={() => basculerTri(colonne.cle)}>
+					{colonne.libelle}
+					{#if tri?.cle === colonne.cle}
+						<span class="fleche" aria-hidden="true">{tri.sens === 'asc' ? '▲' : '▼'}</span>
+					{/if}
+				</button>
+			</th>
+		{/each}
+		<th scope="col"><span class="visuellement-cache">Actions</span></th>
+	</tr>
+{/snippet}
+
 {#if data.onglet === 'profils'}
 	<p class="attenue">{data.lignes.length} profil(s) ou compte(s).</p>
+
+	<nav class="onglets vues" aria-label="Vues de la liste des profils">
+		<a href="/admin?vue=usage" class:actif={data.vue === 'usage'} aria-current={data.vue === 'usage' ? 'page' : undefined}>
+			Usage
+		</a>
+		<a href="/admin?vue=info" class:actif={data.vue === 'info'} aria-current={data.vue === 'info' ? 'page' : undefined}>
+			Infos
+		</a>
+	</nav>
 
 	{#if form?.message}
 		<p class="message erreur" role="alert">{form.message}</p>
@@ -173,113 +214,134 @@
 		</p>
 	{/if}
 
-	<p>
-		<button type="button" class="redigest" onclick={() => ouvrirPopup(null)}>ReDigest Tous</button>
-	</p>
+	{#if data.vue === 'usage'}
+		<p>
+			<button type="button" class="redigest" onclick={() => ouvrirPopup(null)}>ReDigest Tous</button>
+		</p>
+	{/if}
 
-	<div class="table-defile">
-		<table class="ligne-unique">
-			<thead>
-				<tr>
-					{#each colonnes as colonne (colonne.cle)}
-						<th scope="col" class:mobile-cache={colonne.mobileCache} aria-sort={ariaSort(colonne.cle)}>
-							<button type="button" class="tri-colonne" onclick={() => basculerTri(colonne.cle)}>
-								{colonne.libelle}
-								{#if tri?.cle === colonne.cle}
-									<span class="fleche" aria-hidden="true">{tri.sens === 'asc' ? '▲' : '▼'}</span>
+	{#if data.vue === 'usage'}
+		<div class="table-defile">
+			<table class="ligne-unique">
+				<thead>
+					{@render enteteTri(colonnesUsage)}
+				</thead>
+				<tbody>
+					{#each lignesTriees as ligne (ligne.username)}
+						{@const c7 = cout(ligne.couts7j)}
+						{@const c30 = cout(ligne.couts30j)}
+						{@const par7 = coutParResume(ligne.couts7j, ligne.journees7j)}
+						{@const par30 = coutParResume(ligne.couts30j, ligne.journees30j)}
+						<tr class:desactive={ligne.desactive}>
+							<td>
+								<strong>{ligne.username}</strong>
+								{#if ligne.prenom}<br /><span class="attenue">{ligne.prenom}</span>{/if}
+							</td>
+							<td>{ligne.categoriesLibelles === null ? (ligne.modifieLe === null ? '-' : 'toutes') : ligne.categoriesLibelles.length}</td>
+							<td class="mobile-cache">{quand(ligne.inscritLe)}</td>
+							<td class="mobile-cache">{quand(ligne.modifieLe)}</td>
+							<td>{quand(ligne.derniereConnexionLe)}</td>
+							<td>{ligne.consultations7j}</td>
+							<td>{ligne.ecoutes7j}</td>
+							<td>{ligne.retours7j}</td>
+							<td class="mobile-cache">{ligne.journees7j}</td>
+							<td class="mobile-cache">{ligne.journees30j}</td>
+							<td>
+								{c7.montant} {c7.devise}
+								{#if c7.note}<br /><span class="attenue">{c7.note}</span>{/if}
+							</td>
+							<td>
+								{c30.montant} {c30.devise}
+								{#if c30.note}<br /><span class="attenue">{c30.note}</span>{/if}
+							</td>
+							<td>{par7.montant} {par7.devise}</td>
+							<td class="mobile-cache">{par30.montant} {par30.devise}</td>
+							<td>
+								<a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a>
+								{#if ligne.modifieLe !== null}
+									<button type="button" class="redigest" onclick={() => ouvrirPopup(ligne.username)}>ReDigest</button>
 								{/if}
-							</button>
-						</th>
+							</td>
+						</tr>
 					{/each}
-					<th scope="col"><span class="visuellement-cache">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each lignesTriees as ligne (ligne.username)}
-					{@const c7 = cout(ligne.couts7j)}
-					{@const c30 = cout(ligne.couts30j)}
-					{@const par7 = coutParResume(ligne.couts7j, ligne.journees7j)}
-					{@const par30 = coutParResume(ligne.couts30j, ligne.journees30j)}
-					<tr class:desactive={ligne.desactive}>
-						<td>
-							<strong>{ligne.username}</strong>
-							{#if ligne.prenom}<br /><span class="attenue">{ligne.prenom}</span>{/if}
-						</td>
-						<td class="mobile-cache">
-							{#if ligne.emailCompte}
-								{ligne.emailCompte}
-								{#if ligne.admin}<br /><span class="attenue">admin</span>{/if}
-								{#if !ligne.confirme}<br /><span class="attenue">en attente de confirmation</span>{/if}
-							{:else}
-								<span class="attenue">pas de compte</span>
-							{/if}
-						</td>
-						<td class="mobile-cache">{ligne.profilChoisi ?? 'N/A'}</td>
-						<td>{ligne.securite ? libelleSecurite(ligne.securite) : '-'}</td>
-						<td>{ligne.categoriesLibelles === null ? (ligne.modifieLe === null ? '-' : 'toutes') : ligne.categoriesLibelles.length}</td>
-						<td class="mobile-cache">{quand(ligne.inscritLe)}</td>
-						<td class="mobile-cache">{quand(ligne.modifieLe)}</td>
-						<td>{quand(ligne.derniereConnexionLe)}</td>
-						<td>{ligne.consultations7j}</td>
-						<td>{ligne.ecoutes7j}</td>
-						<td>{ligne.retours7j}</td>
-						<td class="mobile-cache">{ligne.journees7j}</td>
-						<td class="mobile-cache">{ligne.journees30j}</td>
-						<td>
-							{c7.montant} {c7.devise}
-							{#if c7.note}<br /><span class="attenue">{c7.note}</span>{/if}
-						</td>
-						<td>
-							{c30.montant} {c30.devise}
-							{#if c30.note}<br /><span class="attenue">{c30.note}</span>{/if}
-						</td>
-						<td>{par7.montant} {par7.devise}</td>
-						<td class="mobile-cache">{par30.montant} {par30.devise}</td>
-						<td class="mobile-cache">{ligne.desabonne ? 'désabonné' : ligne.modifieLe === null ? 'sans profil' : 'actif'}</td>
-						<td>
-							{#if ligne.desactive}
-								<span class="attenue">désactivé</span>
-							{:else}
-								-
-							{/if}
-						</td>
-						<td>
-							<a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a>
-							{#if ligne.emailCompte && !ligne.desactive}
-								<form method="POST" action="?/desactiver" class="suppression">
-									<input type="hidden" name="username" value={ligne.username} />
-									<button type="submit" class="desactiver">Désactiver</button>
-								</form>
-							{:else if ligne.emailCompte && ligne.desactive}
-								<form method="POST" action="?/reactiver" class="suppression">
-									<input type="hidden" name="username" value={ligne.username} />
-									<button type="submit" class="reactiver">Réactiver</button>
-								</form>
-							{/if}
-							{#if ligne.modifieLe !== null}
-								<button type="button" class="redigest" onclick={() => ouvrirPopup(ligne.username)}>ReDigest</button>
-							{/if}
-							{#if ligne.emailCompte || ligne.modifieLe !== null}
-								<form
-									method="POST"
-									action="?/supprimer"
-									class="suppression"
-									onsubmit={(evenement) => {
-										if (!confirm(`Supprimer définitivement ${ligne.username} ? Compte, profil, historique et fichiers de sortie seront effacés.`)) {
-											evenement.preventDefault();
-										}
-									}}
-								>
-									<input type="hidden" name="username" value={ligne.username} />
-									<button type="submit" class="danger">Supprimer</button>
-								</form>
-							{/if}
-						</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-	</div>
+				</tbody>
+			</table>
+		</div>
+	{:else}
+		<div class="table-defile">
+			<table class="ligne-unique">
+				<thead>
+					{@render enteteTri(colonnesInfo)}
+				</thead>
+				<tbody>
+					{#each lignesTriees as ligne (ligne.username)}
+						{@const c7 = cout(ligne.couts7j)}
+						<tr class:desactive={ligne.desactive}>
+							<td>
+								<strong>{ligne.username}</strong>
+								{#if ligne.prenom}<br /><span class="attenue">{ligne.prenom}</span>{/if}
+							</td>
+							<td class="mobile-cache">
+								{#if ligne.emailCompte}
+									{ligne.emailCompte}
+									{#if ligne.admin}<br /><span class="attenue">admin</span>{/if}
+									{#if !ligne.confirme}<br /><span class="attenue">en attente de confirmation</span>{/if}
+								{:else}
+									<span class="attenue">pas de compte</span>
+								{/if}
+							</td>
+							<td class="mobile-cache">{ligne.profilChoisi ?? 'N/A'}</td>
+							<td>{ligne.securite ? libelleSecurite(ligne.securite) : '-'}</td>
+							<td>{ligne.modifieLe === null ? '-' : libelleVoix(data.voix, ligne.voix)}</td>
+							<td>{ligne.categoriesLibelles === null ? (ligne.modifieLe === null ? '-' : 'toutes') : ligne.categoriesLibelles.length}</td>
+							<td class="mobile-cache">{quand(ligne.inscritLe)}</td>
+							<td class="mobile-cache">{ligne.desabonne ? 'désabonné' : ligne.modifieLe === null ? 'sans profil' : 'actif'}</td>
+							<td>
+								{#if ligne.desactive}
+									<span class="attenue">désactivé</span>
+								{:else}
+									-
+								{/if}
+							</td>
+							<td>
+								{c7.montant} {c7.devise}
+								{#if c7.note}<br /><span class="attenue">{c7.note}</span>{/if}
+							</td>
+							<td>
+								<a href="/resumes/{encodeURIComponent(ligne.username)}">Résumés</a>
+								{#if ligne.emailCompte && !ligne.desactive}
+									<form method="POST" action="?/desactiver" class="suppression">
+										<input type="hidden" name="username" value={ligne.username} />
+										<button type="submit" class="desactiver">Désactiver</button>
+									</form>
+								{:else if ligne.emailCompte && ligne.desactive}
+									<form method="POST" action="?/reactiver" class="suppression">
+										<input type="hidden" name="username" value={ligne.username} />
+										<button type="submit" class="reactiver">Réactiver</button>
+									</form>
+								{/if}
+								{#if ligne.emailCompte || ligne.modifieLe !== null}
+									<form
+										method="POST"
+										action="?/supprimer"
+										class="suppression"
+										onsubmit={(evenement) => {
+											if (!confirm(`Supprimer définitivement ${ligne.username} ? Compte, profil, historique et fichiers de sortie seront effacés.`)) {
+												evenement.preventDefault();
+											}
+										}}
+									>
+										<input type="hidden" name="username" value={ligne.username} />
+										<button type="submit" class="danger">Supprimer</button>
+									</form>
+								{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
 
 	{#if popup}
 		<div
@@ -366,6 +428,7 @@
 	<div class="camemberts">
 		<Camembert titre="Profils choisis" tranches={data.repartitionProfils} />
 		<Camembert titre="Types de sécurité" tranches={tranchesSecurite} />
+		<Camembert titre="Répartition des voix" tranches={data.repartitionVoix} />
 	</div>
 
 	<h2>Catégories suivies</h2>
@@ -453,6 +516,11 @@
 	.onglets a.actif {
 		background: var(--texte);
 		color: var(--surface);
+	}
+
+	/* Le sélecteur de vue de la liste des profils, sous les onglets de section. */
+	.vues {
+		margin-bottom: 1rem;
 	}
 
 	/* Les valeurs tiennent sur une seule ligne : le tableau défile horizontalement
