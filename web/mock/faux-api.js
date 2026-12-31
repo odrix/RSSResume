@@ -11,7 +11,7 @@ const MOTIF_USERNAME = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 /**
  * @typedef {string | { nom: string, alias?: string[] }} ComposantStack
  * @typedef {{ slug: string, libelle: string, description: string }} AxeStocke
- * @typedef {{ id: string, username: string, profil: string, stack: ComposantStack[], email: string[], prenom: string, securite: 'exploitant' | 'decideur' | 'curieux', axes?: AxeStocke[], categories?: string[], gabarit: { metier: string, libelle: string } | null, desactive: boolean, modifie_le: string }} ProfilStocke
+ * @typedef {{ id: string, username: string, profil: string, stack: ComposantStack[], email: string[], prenom: string, securite: 'exploitant' | 'decideur' | 'curieux', voix: string, axes?: AxeStocke[], categories?: string[], gabarit: { metier: string, libelle: string } | null, desactive: boolean, modifie_le: string }} ProfilStocke
  * @typedef {{ metier: string, libelle: string, profil: string, stack: ComposantStack[], securite: 'exploitant' | 'decideur' | 'curieux', axes: AxeStocke[], categories: string[] }} GabaritStocke
  * @typedef {{ titre: string, source: string, url: string | null }} LienStocke
  * @typedef {{ categorie: string, racontee: boolean, resume: string, audio: string | null, ecoute: string | null, articles: LienStocke[], a_surveiller: LienStocke[] }} CategorieStockee
@@ -98,6 +98,15 @@ export const GABARITS_DEMO = [
 	}
 ];
 
+/** Les voix du registre, comme `GET /api/v1/voix` les rend (le `_voix` de providers.json).
+ * @type {{ nom: string, label: string, fournisseur: string, defaut: boolean }[]} */
+export const VOIX_DEMO = [
+	{ nom: 'marie', label: 'Marie (Mistral)', fournisseur: 'mistral', defaut: true },
+	{ nom: 'henri', label: 'Henri (pocket-tts)', fournisseur: 'pockettts', defaut: false },
+	{ nom: 'louise', label: 'Louise (pocket-tts)', fournisseur: 'pockettts', defaut: false },
+	{ nom: 'estelle', label: 'Estelle (pocket-tts)', fournisseur: 'pockettts', defaut: false }
+];
+
 /**
  * Un MP3 silencieux et valide : des trames MPEG-1 Layer III à 128 kbit/s, 44,1 kHz, dont
  * le contenu nul se décode en silence. Assez pour qu'un lecteur avance dans le fichier.
@@ -151,6 +160,8 @@ export class FausseApi {
 	journeesDeDemo = false;
 	/** Ce que `GET /api/v1/gabarits` rend ; un test peut le remplacer. @type {GabaritStocke[]} */
 	gabarits = GABARITS_DEMO;
+	/** Ce que `GET /api/v1/voix` rend ; un test peut le remplacer. */
+	voix = VOIX_DEMO;
 	/** Le catalogue des catégories ; `null`, il est ouvert : tout est suivi, rien n'est
 	 * proposé ni vérifié. @type {CategorieStockeeCatalogue[] | null} */
 	catalogue = CATALOGUE_DEMO;
@@ -201,6 +212,10 @@ export class FausseApi {
 		if (morceaux[0] === 'api' && morceaux[1] === 'v1' && morceaux[2] === 'gabarits' && morceaux.length === 3) {
 			if (requete.method !== 'GET') return erreur(405, 'méthode non prise en charge');
 			return json(200, this.gabarits);
+		}
+		if (morceaux[0] === 'api' && morceaux[1] === 'v1' && morceaux[2] === 'voix' && morceaux.length === 3) {
+			if (requete.method !== 'GET') return erreur(405, 'méthode non prise en charge');
+			return json(200, this.voix);
 		}
 		if (morceaux[0] === 'api' && morceaux[1] === 'v1' && morceaux[2] === 'desabonnements') {
 			const lecture = morceaux[3] === 'lecture' && morceaux.length === 4;
@@ -512,6 +527,7 @@ export class FausseApi {
 			email: corps.email ?? [],
 			prenom: corps.prenom ?? '',
 			securite: corps.securite ?? 'exploitant',
+			voix: typeof corps.voix === 'string' ? corps.voix.trim().toLowerCase() : '',
 			...reglages(corps),
 			gabarit: corps.gabarit ?? null,
 			desactive: corps.desactive ?? false,
@@ -533,6 +549,7 @@ export class FausseApi {
 			email: [`${username}@example.com`],
 			prenom: '',
 			securite: 'exploitant',
+			voix: '',
 			gabarit: null,
 			desactive: false,
 			modifie_le: new Date().toISOString()
@@ -587,7 +604,7 @@ export class FausseApi {
 		if (corps.gabarit !== undefined) profil.gabarit = corps.gabarit;
 		if (corps.desactive !== undefined) profil.desactive = corps.desactive;
 		// Fusion : une clé absente du corps garde sa valeur stockée.
-		for (const cle of /** @type {const} */ (['profil', 'stack', 'email', 'prenom', 'securite'])) {
+		for (const cle of /** @type {const} */ (['profil', 'stack', 'email', 'prenom', 'securite', 'voix'])) {
 			if (corps[cle] !== undefined) profil[cle] = corps[cle];
 		}
 		profil.modifie_le = new Date().toISOString();
@@ -774,6 +791,13 @@ function valider(corps) {
 	}
 	if (corps.securite !== undefined && !['exploitant', 'decideur', 'curieux'].includes(corps.securite)) {
 		return { champ: 'securite', message: 'securite : exploitant, decideur ou curieux est attendu' };
+	}
+	if (corps.voix !== undefined) {
+		if (typeof corps.voix !== 'string') return { champ: 'voix', message: 'voix : un nom est attendu' };
+		const nom = corps.voix.trim().toLowerCase();
+		if (nom && !VOIX_DEMO.some((voix) => voix.nom === nom)) {
+			return { champ: 'voix', message: `voix : « ${nom} » inconnue du registre` };
+		}
 	}
 	return null;
 }

@@ -430,10 +430,10 @@ class ProfilsDbObligatoireTests(unittest.TestCase):
             chemin = pathlib.Path(tmpdir) / "profils.sqlite3"
             env = {
                 ENV_PROFILES_DB: str(chemin),
-                "RSSRESUME_TTS_PROVIDER": "pockettts",
                 "POCKETTTS_API_KEY": "cle-test",
             }
-            config = make_config(tmpdir)
+            # La voix du profil désigne le moteur pocket-tts (registre des voix).
+            config = dataclasses.replace(make_config(tmpdir), voix="louise")
             sonde = threading.Event()
             reponse = mock.MagicMock()
             reponse.__enter__.return_value.read.return_value = b"ok"
@@ -458,10 +458,9 @@ class ProfilsDbObligatoireTests(unittest.TestCase):
             chemin = pathlib.Path(tmpdir) / "profils.sqlite3"
             env = {
                 ENV_PROFILES_DB: str(chemin),
-                "RSSRESUME_TTS_PROVIDER": "pockettts",
                 "POCKETTTS_API_KEY": "cle-test",
             }
-            config = make_config(tmpdir)
+            config = dataclasses.replace(make_config(tmpdir), voix="louise")
             sonde_lancee = threading.Event()
             laisser_finir = threading.Event()
 

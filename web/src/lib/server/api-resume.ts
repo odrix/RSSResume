@@ -8,7 +8,7 @@
  */
 
 import type { ContenuJournee, Passage } from '#lib/journee.js';
-import type { Apercu, CategoriesProposees, Gabarit, Profil, ProfilSaisi, ResumeProfil } from '#lib/profil.js';
+import type { Apercu, CategoriesProposees, Gabarit, Profil, ProfilSaisi, ResumeProfil, Voix } from '#lib/profil.js';
 import type { Avis } from '#lib/retour.js';
 
 export interface AudioJournee {
@@ -89,6 +89,8 @@ function corpsProfil(saisie: ProfilSaisi, fusion: boolean): ProfilSaisi {
 		prenom: saisie.prenom,
 		securite: saisie.securite
 	};
+	// Envoyée quand la saisie la porte : vide remet la voix au repli, absente la garde.
+	if (saisie.voix !== undefined) corps.voix = saisie.voix;
 	if (saisie.axes !== undefined) corps.axes = saisie.axes;
 	if (saisie.gabarit !== undefined && (fusion || saisie.gabarit !== null)) {
 		corps.gabarit = saisie.gabarit;
@@ -294,6 +296,13 @@ export class ClientApiResume {
 		const liste = await this.#json<Gabarit[]>('GET', '/api/v1/gabarits');
 		this.#gabarits = { liste, expireLe: maintenant + this.#dureeGabaritsMs };
 		return liste;
+	}
+
+	/** Les voix que la page profil propose : le registre de l'appli, pas une liste
+	 * dupliquée ici. Pas de cache : la page la demande à chaque affichage, et le
+	 * registre ne change qu'au déploiement. */
+	listerVoix(): Promise<Voix[]> {
+		return this.#json<Voix[]>('GET', '/api/v1/voix');
 	}
 
 	/** Le flux audio brut, statut et en-têtes compris : le relais les recopie.

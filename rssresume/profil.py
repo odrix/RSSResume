@@ -105,6 +105,11 @@ CLE_EMAIL = "email"
 #: la même raison que l'adresse : comment on s'adresse à quelqu'un est aussi personnel
 #: que ce qu'il veut lire, et rien de personnel ne se déclare dans l'environnement.
 CLE_PRENOM = "prenom"
+#: La voix de synthèse choisie, nommée dans le registre des voix (`_voix` de
+#: providers.json, voir `llm.providers.registre_voix`). Absente ou vide, le run
+#: retombe sur la voix de repli (« marie »). Une voix inconnue du registre est
+#: refusée ici, à l'écriture, plutôt que de surprendre au démarrage du run.
+CLE_VOIX = "voix"
 #: Le régime de sécurité : ce que la personne a besoin d'entendre d'une vulnérabilité.
 CLE_SECURITE = "securite"
 #: Les catégories suivies. Que chacune existe et soit permise à la personne, seul le
@@ -313,6 +318,7 @@ class Profil:
         axes: Axes | None = None,
         categories: Iterable[str] | None = None,
         flux_exclus: FluxExclus | None = None,
+        voix: str = "",
     ):
         #: L'identifiant stable de la personne (un UUID), qui nomme son répertoire de
         #: sortie. Vide tant que le document n'en porte pas : c'est l'annuaire qui le
@@ -341,6 +347,9 @@ class Profil:
         #: Les flux retirés du scoring et du résumé. Vides quand le document n'en déclare
         #: pas : tout article d'une catégorie suivie est alors noté, comme avant la clé.
         self.flux_exclus = flux_exclus if flux_exclus is not None else FluxExclus()
+        #: La voix de synthèse choisie. Vide, le run retombe sur la voix de repli
+        #: (« marie ») : c'est le défaut, pas une erreur.
+        self.voix = voix
 
 
 def load_profil(override: str | None = None) -> Profil:
@@ -446,6 +455,7 @@ def profil_depuis_dict(
         axes,
         categories,
         FluxExclus.declares(document.get(CLE_FLUX_EXCLUS), origine),
+        _voix(document.get(CLE_VOIX), origine),
     )
 
 
@@ -539,6 +549,37 @@ def _prenom(valeur: object, origine: str) -> str:
             f"toutes lettres, pas {type(valeur).__name__}.",
         )
     return valeur.strip()
+
+
+def _voix(valeur: object, origine: str) -> str:
+    """La voix choisie, normalisée en minuscules. Absente ou vide : pas de choix.
+
+    Validée contre le registre des voix : une voix inconnue est refusée à
+    l'écriture (`ChampInvalide` nomme la clé, le site place le refus sous le
+    champ). Import local de `llm.providers` : ce module-ci est importé par
+    `llm.base`, un import en tête créerait un cycle.
+    """
+    if valeur is None:
+        return ""
+    if not isinstance(valeur, str):
+        raise ChampInvalide(
+            CLE_VOIX,
+            f"{origine} : la clé « {CLE_VOIX} » attend le nom d'une voix, "
+            f"pas {type(valeur).__name__}.",
+        )
+    nom = valeur.strip().lower()
+    if not nom:
+        return ""
+    from rssresume.llm import providers
+
+    registre = providers.registre_voix()
+    if nom not in registre:
+        raise ChampInvalide(
+            CLE_VOIX,
+            f"{origine} : voix « {nom} » inconnue. Disponibles : "
+            f"{', '.join(sorted(registre)) or 'aucune'}.",
+        )
+    return nom
 
 
 def _categories(valeur: object, origine: str) -> tuple[str, ...] | None:

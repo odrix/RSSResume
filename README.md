@@ -309,8 +309,11 @@ OPENAI_API_KEY=sk-…
 MISTRAL_API_KEY=…
 
 RSSRESUME_PROVIDER=openai        # vaut pour toutes les actions (défaut : openai)
-RSSRESUME_TTS_PROVIDER=mistral   # sauf celle-ci
 ```
+
+La synthèse vocale ne se règle pas par variable : chaque profil choisit sa voix à la
+clé « voix » de son document (page « Mon profil » du site), parmi le registre `_voix`
+de `rssresume/llm/providers.json` ; vide ou inconnue, repli sur « marie » (Mistral).
 
 Les actions sont `SCORING` (notation), `ARTICLE` (résumé d'un article), `DIGEST` (résumé
 de catégorie), `EPHEMERIDE` (le fait du jour), `MONTAGE` (l'audio de journée, en mode

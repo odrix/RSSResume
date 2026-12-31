@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GABARITS_DEMO, mp3Silencieux } from '../../../mock/faux-api.js';
+import { GABARITS_DEMO, VOIX_DEMO, mp3Silencieux } from '../../../mock/faux-api.js';
 import { ClientApiResume, ErreurApi } from './api-resume.js';
 import { JETON, monter } from './outils-test.js';
 
@@ -8,7 +8,8 @@ const SAISIE = {
 	stack: ['Traefik'],
 	email: ['moi@example.com'],
 	prenom: 'Adrien',
-	securite: 'decideur' as const
+	securite: 'decideur' as const,
+	voix: 'louise'
 };
 
 async function erreurDe(promesse: Promise<unknown>): Promise<ErreurApi> {
@@ -86,6 +87,18 @@ describe('ClientApiResume', () => {
 		expect(corps[2].username).toBe('autre');
 	});
 
+	it('envoie la voix choisie, vide pour remettre le repli', async () => {
+		const { api, fausseApi } = monter();
+		await api.creerProfil('moi', SAISIE);
+		await api.modifierProfil('moi', { ...SAISIE, voix: 'henri' });
+		await api.modifierProfil('moi', { ...SAISIE, voix: '' });
+		const corps = await Promise.all(
+			fausseApi.requetes.filter((r) => r.method !== 'GET').map((r) => r.json())
+		);
+		expect(corps[1].voix).toBe('henri');
+		expect(corps[2].voix).toBe('');
+	});
+
 	it('envoie le gabarit choisi, et le retire par null en PUT seulement', async () => {
 		const { api, fausseApi } = monter();
 		await api.creerProfil('moi', { ...SAISIE, gabarit: { metier: 'cto', libelle: 'CTO' } });
@@ -109,6 +122,14 @@ describe('ClientApiResume', () => {
 		expect(lecture.method).toBe('GET');
 		expect(lecture.url).toBe('http://api.test/api/v1/gabarits');
 		expect(lecture.headers.get('authorization')).toBe(`Bearer ${JETON}`);
+	});
+
+	it('lit les voix du registre', async () => {
+		const { api, fausseApi } = monter();
+		expect(await api.listerVoix()).toEqual(VOIX_DEMO);
+		const [lecture] = fausseApi.requetes;
+		expect(lecture.method).toBe('GET');
+		expect(lecture.url).toBe('http://api.test/api/v1/voix');
 	});
 
 	it('garde les gabarits en mémoire quelques minutes, sans mémoriser une erreur', async () => {

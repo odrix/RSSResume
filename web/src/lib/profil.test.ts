@@ -139,6 +139,8 @@ describe('catégories et axes du formulaire de profil', () => {
 			email: ['moi@example.com'],
 			prenom: 'Camille',
 			securite: rssi.securite,
+			// Le gabarit ne change pas la voix : celle du profil est gardée.
+			voix: 'louise',
 			axes: rssi.axes,
 			categories: rssi.categories,
 			gabarit: { metier: rssi.metier, libelle: rssi.libelle }
@@ -198,6 +200,7 @@ const ACTUEL: ProfilSaisi = {
 	email: ['moi@example.com'],
 	prenom: 'Camille',
 	securite: 'curieux',
+	voix: 'louise',
 	axes: [{ slug: 'a', libelle: 'A', description: 'a' }],
 	categories: ['Tech']
 };
@@ -231,6 +234,7 @@ describe('formulaire de profil', () => {
 		donnees.set('prenom', ' Adrien ');
 		donnees.set('email', 'a@example.com\nb@example.com, c@example.com;');
 		donnees.set('securite', 'decideur');
+		donnees.set('voix', 'henri');
 		for (const [nom, alias] of [
 			['Traefik', ''],
 			['Keycloak', 'RH-SSO, Red Hat SSO'],
@@ -244,7 +248,8 @@ describe('formulaire de profil', () => {
 			prenom: 'Adrien',
 			email: ['a@example.com', 'b@example.com', 'c@example.com'],
 			stack: ['Traefik', { nom: 'Keycloak', alias: ['RH-SSO', 'Red Hat SSO'] }],
-			securite: 'decideur'
+			securite: 'decideur',
+			voix: 'henri'
 		});
 	});
 
@@ -254,7 +259,8 @@ describe('formulaire de profil', () => {
 			prenom: '',
 			email: [],
 			stack: [],
-			securite: 'exploitant'
+			securite: 'exploitant',
+			voix: ''
 		});
 	});
 

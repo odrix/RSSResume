@@ -356,6 +356,11 @@ class AppConfig:
     #: lui que l'audio de journée ouvre. Facultatif, sans lui, le montage ouvre sans
     #: nommer personne, et rien d'autre ne change.
     prenom: str = ""
+    #: La voix de synthèse choisie, déclarée à la clé `voix` du même document : le nom
+    #: d'une entrée du registre des voix (`llm.providers.registre_voix`), qui dit quel
+    #: fournisseur la rend. Vide, le run retombe sur la voix de repli (« marie ») ;
+    #: `cli.build_service` résout le fournisseur TTS à partir de ce nom.
+    voix: str = ""
     #: Comment la journée est mise en voix : un audio par catégorie, ou un seul pour tout.
     audio_mode: str = DEFAULT_AUDIO_MODE
     #: Le bilan de la journée en fin de passage, articles compris. Rien d'autre : ce
@@ -452,6 +457,7 @@ class AppConfig:
             stack=personne.stack,
             securite=personne.securite,
             prenom=personne.prenom,
+            voix=personne.voix,
             flux_exclus=personne.flux_exclus,
             audio_mode=load_audio_mode(_env(ENV_AUDIO_MODE)),
             debug=(_env(ENV_DEBUG, "false") or "").lower() == "true",
@@ -514,6 +520,7 @@ class AppConfig:
             stack=personne.stack,
             securite=personne.securite,
             prenom=personne.prenom,
+            voix=personne.voix,
             smtp_to=list(personne.emails),
             categories_abonnees=personne.categories,
             flux_exclus=personne.flux_exclus,

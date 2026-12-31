@@ -95,6 +95,17 @@ export interface Gabarit {
 	categories: string[];
 }
 
+/** Une voix que le profil peut choisir, telle que l'API la rend (`GET /api/v1/voix`) :
+ * le registre `_voix` de providers.json côté appli, pas une liste dupliquée ici. */
+export interface Voix {
+	/** Ce que la clé « voix » du document porte. */
+	nom: string;
+	label: string;
+	fournisseur: string;
+	/** La voix de repli, celle qu'un profil sans choix recevra. */
+	defaut: boolean;
+}
+
 /** Le gabarit dont un profil a été construit en dernier, tel que le profil le porte :
  * de quoi nommer le profil dans l'administration sans comparer les textes. */
 
@@ -123,6 +134,9 @@ export interface Profil {
 	email: string[];
 	prenom: string;
 	securite: Securite;
+	/** La voix de synthèse choisie, nom du registre (`GET /api/v1/voix`). Toujours servie
+	 * par l'API, vide quand le profil ne choisit pas : le run applique alors le repli. */
+	voix: string;
 	/** Absents quand le profil n'en déclare pas : l'appli prend alors ses axes par défaut
 	 * et tout le catalogue des catégories. */
 	axes?: Axe[];
@@ -152,6 +166,10 @@ export interface ProfilSaisi {
 	email: string[];
 	prenom: string;
 	securite: Securite;
+	/** La voix choisie, nom du registre. `undefined` : la page ne l'a pas montrée,
+	 * l'enregistrement garde celle du profil. Vide : remettre le repli (« marie »).
+	 * La page profil la montre toujours et l'envoie donc toujours. */
+	voix?: string;
 	/** `undefined` : la page ne les a pas montrés, l'enregistrement garde ceux du profil.
 	 * Liste vide : retour aux rubriques par défaut. */
 	axes?: Axe[];
@@ -381,6 +399,8 @@ export function depuisGabarit(
 		email: profil?.email ?? [],
 		prenom: profil?.prenom ?? '',
 		securite: gabarit.securite,
+		// Le gabarit ne change pas la voix : celle du profil est gardée.
+		voix: profil?.voix,
 		axes: gabarit.axes,
 		categories,
 		// Le gabarit appliqué est porté par la saisie : l'enregistrement le garde dans le
@@ -427,7 +447,8 @@ export function lireFormulaireProfil(donnees: FormData): ProfilSaisi {
 		prenom: String(donnees.get('prenom') ?? '').trim(),
 		email: decouper(String(donnees.get('email') ?? ''), /[\s,;]+/),
 		stack: depuisLignes(noms.map((nom, i) => ({ nom, alias: alias[i] ?? '' }))),
-		securite: String(donnees.get('securite') ?? 'exploitant') as Securite
+		securite: String(donnees.get('securite') ?? 'exploitant') as Securite,
+		voix: String(donnees.get('voix') ?? '').trim()
 	};
 	if (donnees.has('axes_edites')) {
 		const slugs = donnees.getAll('axe_slug').map(String);

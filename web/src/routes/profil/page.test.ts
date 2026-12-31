@@ -1,6 +1,6 @@
 import { render } from 'svelte/server';
 import { describe, expect, it, vi } from 'vitest';
-import { REGIMES, type Apercu, type CategoriesProposees, type Profil, type ProfilSaisi } from '#lib/profil.js';
+import { REGIMES, type Apercu, type CategoriesProposees, type Profil, type ProfilSaisi, type Voix } from '#lib/profil.js';
 import { monter } from '#lib/server/outils-test.js';
 import Page from './+page.svelte';
 
@@ -12,8 +12,16 @@ const PROFIL: Profil = {
 	email: ['moi@example.com'],
 	prenom: '',
 	securite: 'exploitant',
+	voix: '',
 	modifie_le: '2026-11-23T07:00:00+00:00'
 };
+
+/** Le registre des voix tel que `GET /api/v1/voix` le rend. */
+const VOIX: Voix[] = [
+	{ nom: 'marie', label: 'Marie (Mistral)', fournisseur: 'mistral', defaut: true },
+	{ nom: 'henri', label: 'Henri (pocket-tts)', fournisseur: 'pockettts', defaut: false },
+	{ nom: 'louise', label: 'Louise (pocket-tts)', fournisseur: 'pockettts', defaut: false }
+];
 
 const CATEGORIES: CategoriesProposees = {
 	ouvert: false,
@@ -33,6 +41,7 @@ function rendre(data: Record<string, unknown>, form: unknown = null): string {
 			erreur: null,
 			enAttente: [],
 			categories: CATEGORIES,
+			voix: VOIX,
 			gabarits: [],
 			...data
 		},
@@ -190,6 +199,27 @@ describe('page Mon profil', () => {
 		expect(prenom).toBeGreaterThan(-1);
 		expect(prenom).toBeLessThan(html.indexOf('name="profil"'));
 		expect(champs(html, 'prenom')[0]).toContain('value="Adrien"');
+	});
+
+	it('propose le choix de la voix, « Par défaut » sélectionné sans choix du profil', () => {
+		const html = rendre({});
+		const select = /<select[^>]*name="voix"[\s\S]*?<\/select>/.exec(html);
+		expect(select).not.toBeNull();
+		const options = select![0].match(/<option[^>]*>[^<]*<\/option>/g) ?? [];
+		// « Par défaut » porte le libellé de la voix de repli, puis chaque voix du registre.
+		expect(options[0]).toContain('value=""');
+		expect(options[0]).toContain('selected');
+		expect(options[0]).toContain('Marie (Mistral)');
+		expect(options.map((o) => /value="([^"]*)"/.exec(o)![1])).toEqual(['', 'henri', 'louise']);
+		expect(options.filter((o) => /\sselected/.test(o))).toHaveLength(1);
+	});
+
+	it('sélectionne la voix du profil quand il en a choisie une', () => {
+		const html = rendre({ depart: { ...PROFIL, voix: 'louise' } });
+		const select = /<select[^>]*name="voix"[\s\S]*?<\/select>/.exec(html)![0];
+		const selectionnees = select.match(/<option[^>]*selected[^>]*>/g) ?? [];
+		expect(selectionnees).toHaveLength(1);
+		expect(selectionnees[0]).toContain('value="louise"');
 	});
 
 	it('garde le régime de sécurité visible, juste après le profil de veille', () => {
@@ -473,6 +503,7 @@ describe('action redigest, un seul lancement', () => {
 			email: ['moi@example.com'],
 			prenom: '',
 			securite: 'exploitant',
+			voix: '',
 			gabarit: null,
 			desactive: false,
 			modifie_le: '2026-11-23T07:00:00+00:00'

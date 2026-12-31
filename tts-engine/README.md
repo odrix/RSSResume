@@ -357,9 +357,6 @@ Dans `.env.local` (ou le fichier d'environnement de production) :
 # La même clé que TTS_API_KEY côté Scaleway
 POCKETTTS_API_KEY=<votre-cle-secrete>
 
-# Router le profil « adrib » vers pocket-tts, les autres restent sur Mistral
-RSSRESUME_TTS_PROVIDER_MAP=adrib:pockettts
-
 # Pointer pockettts vers l'URL Scaleway (via un fichier de surcharge)
 RSSRESUME_PROVIDERS_FILE=providers.production.json
 ```
@@ -396,17 +393,12 @@ Le provider `pockettts` est déclaré dans `rssresume/llm/providers.json` avec
 `requires_api_key: false` (l'URL suffit pour être « configuré » ; la clé API est
 optionnelle et lue dans `POCKETTTS_API_KEY`).
 
-Le routage par profil se fait via `RSSRESUME_TTS_PROVIDER_MAP` :
-
-```
-RSSRESUME_TTS_PROVIDER_MAP=adrib:pockettts
-```
-
-- Le profil `adrib` → synthesis via pocket-tts (votre container Scaleway)
-- Tous les autres profils → synthesis via Mistral (inchangé)
-
-Le choix est fait dans `cli.py` au moment de construire le `DigestService`, via
-`llm.for_action(providers.TTS, username=config.username)`.
+Chaque profil choisit sa voix à la clé « voix » de son document (page « Mon profil »
+du site) : le registre `_voix` de `rssresume/llm/providers.json` associe chaque voix
+à son fournisseur — `henri`, `louise`, `estelle` sont rendues par ce container,
+`marie` par Mistral (repli quand le profil ne choisit pas). Le choix est résolu dans
+`cli.py` au moment de construire le `DigestService`, via
+`llm.for_action(providers.TTS, voix=config.voix)`.
 
 ## Dépannage
 

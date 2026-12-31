@@ -25,7 +25,7 @@ module, [`src/lib/server/api-resume.ts`](src/lib/server/api-resume.ts), et simul
   il doit être en français et dire quel champ est en cause (`email : adresse invalide (x)`).
   Quand le refus tient à une clé du profil, le corps la nomme aussi :
   `{"erreur": "…", "champ": "categories"}`, `profil`, `stack`, `email`, `prenom`, `securite`,
-  `axes`, `categories`, `flux_exclus` ou `id`. Le site affiche alors le message sous ce champ ;
+  `voix`, `axes`, `categories`, `flux_exclus` ou `id`. Le site affiche alors le message sous ce champ ;
   sans `champ`, ou pour un champ que la page ne montre pas, en tête de page. Un catalogue
   des catégories illisible en base est une panne, pas un refus : `500`, sans `champ`.
 
@@ -61,6 +61,7 @@ Le document de la personne, au format de `rssresume/profil.py` :
 | `email`  | liste d'adresses                                | toujours une **liste** en sortie ; vide = aucun envoi |
 | `prenom` | texte                                           | `""` quand absent                          |
 | `securite` | `"exploitant"`, `"decideur"` ou `"curieux"`   | `"exploitant"` quand absent ; toute autre valeur → `422` |
+| `voix`   | nom d'une voix du registre (`GET /api/v1/voix`) | `""` quand absent = repli sur la voix par défaut (« marie ») ; voix inconnue → `422` (`champ: "voix"`) ; en `PUT`, absent = la valeur stockée est gardée, `""` remet le repli |
 
 | `flux_exclus` | liste de titres de flux FreshRSS            | ni notés ni résumés, marqués lus quand même ; titre exact, casse et accents ignorés ; absente de la réponse quand vide ; entrée vide ou doublon → `422` |
 | `axes`   | liste de `{"slug", "libelle", "description"}`  | facultatif ; absent ou `[]` = les rubriques par défaut ; 3 à 6 axes, slug `^[a-z][a-z0-9-]{1,23}$` |
@@ -422,6 +423,21 @@ consulte la journée d'un autre ne vote pas.
 Ouvrir le lien de la lettre n'enregistre rien : la page `/retour/{jeton}` montre le
 formulaire, et seul son envoi vote. Contrairement au désabonnement, elle garde la protection
 CSRF du site : le vote ne vient que de son propre formulaire.
+
+### `GET /api/v1/voix`
+
+→ `200`, les voix que « Mon profil » propose, lues dans le registre `_voix` de
+`rssresume/llm/providers.json` (fusionné avec le fichier `RSSRESUME_PROVIDERS_FILE`) :
+
+```json
+[{"nom": "marie", "label": "Marie (Mistral)", "fournisseur": "mistral", "defaut": true},
+ {"nom": "louise", "label": "Louise (pocket-tts)", "fournisseur": "pockettts", "defaut": false}]
+```
+
+`nom` est ce que la clé `voix` du document porte ; `defaut` marque la voix de repli
+(celle qu'un profil sans choix recevra au run). Le site s'en sert pour le menu
+« Voix de lecture » de « Mon profil », sans cache ; injoignable, le choix est masqué
+et la clé n'est pas envoyée.
 
 ### `GET /api/v1/gabarits`
 

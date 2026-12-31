@@ -60,10 +60,11 @@ def build_service(
         )
     cache_scoring = CacheScoringSqlite(pathlib.Path(chemin_db))
 
-    # Le fournisseur TTS du profil est résolu ici, au démarrage du run. Le username
-    # porte le routage par profil (RSSRESUME_TTS_PROVIDER_MAP, ex. adrib:pockettts) ;
-    # les autres profils restent sur RSSRESUME_TTS_PROVIDER.
-    fournisseur_tts = llm.for_action(providers.TTS, username=config.username)
+    # Le fournisseur TTS du profil est résolu ici, au démarrage du run. La voix
+    # vient de la clé « voix » du document de profil (config.voix) : le registre
+    # des voix dit quel fournisseur la rend ; vide ou inconnue, repli sur « marie »
+    # avec un avertissement (llm.base._pour_voix).
+    fournisseur_tts = llm.for_action(providers.TTS, voix=config.voix)
     if fournisseur_tts is not None:
         # Le pré-chauffage part en arrière-plan, dans un fil daemon : le scoring et
         # les résumés démarrent aussitôt pendant que le moteur auto-hébergé se

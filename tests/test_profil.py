@@ -29,6 +29,7 @@ from rssresume.profil import (
     CLE_PROFIL,
     CLE_SECURITE,
     CLE_STACK,
+    CLE_VOIX,
     DEFAULT_PROFIL,
     ENV_PROFIL,
     ENV_PROFIL_FILE,
@@ -161,6 +162,30 @@ class DocumentTests(unittest.TestCase):
     def test_a_json_whose_profil_key_is_not_a_string_raises(self):
         with self.assertRaises(ValueError):
             charge({CLE_PROFIL: ["un", "profil"]})
+
+
+class VoixDuDocumentTests(unittest.TestCase):
+    """La clé « voix » : un nom du registre, validé à l'écriture du document."""
+
+    def test_une_voix_du_registre_est_lue_normalisee(self):
+        profil = charge({CLE_PROFIL: AUTRE_PROFIL, CLE_VOIX: "  Louise "})
+        self.assertEqual("louise", profil.voix)
+
+    def test_sans_voix_le_profil_n_en_porte_pas(self):
+        self.assertEqual("", charge({CLE_PROFIL: AUTRE_PROFIL}).voix)
+        self.assertEqual("", charge({CLE_PROFIL: AUTRE_PROFIL, CLE_VOIX: ""}).voix)
+
+    def test_une_voix_inconnue_est_refusee_en_nommant_la_cle(self):
+        with self.assertRaises(ChampInvalide) as leve:
+            charge({CLE_PROFIL: AUTRE_PROFIL, CLE_VOIX: "bidon"})
+        self.assertEqual(CLE_VOIX, leve.exception.champ)
+        self.assertIn("bidon", str(leve.exception))
+        self.assertIn("louise", str(leve.exception))
+
+    def test_une_voix_qui_n_est_pas_un_texte_est_refusee(self):
+        with self.assertRaises(ChampInvalide) as leve:
+            charge({CLE_PROFIL: AUTRE_PROFIL, CLE_VOIX: ["louise"]})
+        self.assertEqual(CLE_VOIX, leve.exception.champ)
 
 
 class StackDuDocumentTests(unittest.TestCase):

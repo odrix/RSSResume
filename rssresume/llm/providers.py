@@ -39,11 +39,9 @@ ENV_PROVIDER_TEMPLATE = "RSSRESUME_{action}_PROVIDER"
 ENV_API_KEY_TEMPLATE = "{provider}_API_KEY"
 ENV_PROVIDERS_FILE = "RSSRESUME_PROVIDERS_FILE"
 
-#: Routage du fournisseur TTS par profil : `RSSRESUME_TTS_PROVIDER_MAP` au format
-#: `username:fournisseur,username:fournisseur,…`. Le profil listé utilise le fournisseur
-#: indiqué ; les autres retombent sur `RSSRESUME_TTS_PROVIDER` (ou le défaut).
-#: Ex. `adrib:pockettts` route adrib vers le moteur pocket-tts auto-hébergé.
-ENV_TTS_PROVIDER_MAP = "RSSRESUME_TTS_PROVIDER_MAP"
+#: La voix de repli quand le profil n'en choisit pas (ou en choisit une inconnue
+#: du registre) : « marie », rendue par Mistral.
+VOIX_DEFAUT = "marie"
 
 BUILTIN_PATH = pathlib.Path(__file__).with_name("providers.json")
 
@@ -88,6 +86,49 @@ class Voice:
 
 
 @dataclasses.dataclass(frozen=True)
+class Voix:
+    """Une voix choisissable par le profil : le fournisseur qui la rend et l'identifiant
+    de voix à lui envoyer. Le modèle, le format et le plafond d'entrée restent ceux
+    du bloc « tts » du fournisseur ; seule la voix change.
+    """
+
+    nom: str
+    fournisseur: str
+    voice: str
+    label: str
+
+
+def registre_voix() -> dict[str, Voix]:
+    """Les voix que le profil peut choisir, lues dans la section « _voix » de
+    providers.json (fusionnée avec le fichier externe `RSSRESUME_PROVIDERS_FILE`).
+
+    Une entrée sans fournisseur est une erreur de configuration, dite ici plutôt
+    que de laisser la synthèse partir chez le mauvais moteur. Le nom de la voix
+    est normalisé en minuscules, comme se lit la clé « voix » du profil.
+    """
+    brut = _brute(_env(ENV_PROVIDERS_FILE)).get("_voix") or {}
+    if not isinstance(brut, dict):
+        raise ProviderError("La section « _voix » de providers.json doit être un objet.")
+    registre: dict[str, Voix] = {}
+    for nom, bloc in brut.items():
+        if nom.startswith("_"):
+            continue  # commentaire de section
+        if not isinstance(bloc, dict):
+            raise ProviderError(f"Voix « {nom} » : entrée objet attendue dans « _voix ».")
+        fournisseur = str(bloc.get("fournisseur") or "").strip().lower()
+        if not fournisseur:
+            raise ProviderError(f"Voix « {nom} » : champ « fournisseur » manquant dans « _voix ».")
+        nom = nom.strip().lower()
+        registre[nom] = Voix(
+            nom=nom,
+            fournisseur=fournisseur,
+            voice=str(bloc.get("voice") or nom),
+            label=str(bloc.get("label") or nom),
+        )
+    return registre
+
+
+@dataclasses.dataclass(frozen=True)
 class Settings:
     """Tout ce qu'un fournisseur sait de lui-même, prêt à être injecté."""
 
@@ -124,14 +165,14 @@ class Settings:
 
 
 def _read(path: pathlib.Path) -> dict:
+    """Le JSON brut d'une table, commentaires « _ » compris."""
     try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ProviderError(f"Table de fournisseurs illisible ({path}) : {exc}") from exc
     if not isinstance(parsed, dict):
         raise ProviderError(f"Table de fournisseurs illisible ({path}) : objet JSON attendu.")
-    # Les clés qui commencent par `_` sont des commentaires, pas des fournisseurs.
-    return {name: block for name, block in parsed.items() if not name.startswith("_")}
+    return parsed
 
 
 def _merge(base: dict, overlay: dict) -> dict:
@@ -146,10 +187,14 @@ def _merge(base: dict, overlay: dict) -> dict:
 
 
 @functools.lru_cache(maxsize=8)
-def _table(external: str | None) -> dict:
-    """Table brute, JSON livré plus fichier externe. En cache : elle ne bouge pas."""
-    table = _read(BUILTIN_PATH)
-    return _merge(table, _read(pathlib.Path(external))) if external else table
+def _brute(external: str | None) -> dict:
+    """Table brute, commentaires « _ » compris, JSON livré plus fichier externe.
+
+    En cache : elle ne bouge pas pendant un run. C'est elle que lit le registre
+    des voix (section « _voix »), que `table()` ne voit pas.
+    """
+    brut = _read(BUILTIN_PATH)
+    return _merge(brut, _read(pathlib.Path(external))) if external else brut
 
 
 def _env(name: str) -> str | None:
@@ -162,8 +207,16 @@ def _num(block: dict, key: str, default=None):
 
 
 def table() -> dict:
-    """La table des fournisseurs, telle que le JSON la donne."""
-    return _table(_env(ENV_PROVIDERS_FILE))
+    """La table des fournisseurs, telle que le JSON la donne.
+
+    Les clés qui commencent par `_` sont des commentaires ou des sections
+    (registre des voix), pas des fournisseurs : elles en sont retirées.
+    """
+    return {
+        name: block
+        for name, block in _brute(_env(ENV_PROVIDERS_FILE)).items()
+        if not name.startswith("_")
+    }
 
 
 def names() -> list[str]:
@@ -219,41 +272,14 @@ def settings(name: str | None = None) -> Settings:
     )
 
 
-def _tts_provider_map() -> dict[str, str]:
-    """Le routage TTS par profil, lu dans `RSSRESUME_TTS_PROVIDER_MAP`.
-
-    Format : `username:fournisseur,username:fournisseur,…`.
-    Les espaces autour des noms et des fournisseurs sont ignorés, la casse aussi.
-    Une entrée mal formée (sans `:`) est ignorée plutôt que de faire échouer le
-    lancement : le profil concerné retombe sur le fournisseur par défaut.
-    """
-    brut = _env(ENV_TTS_PROVIDER_MAP)
-    if not brut:
-        return {}
-    routage: dict[str, str] = {}
-    for entree in brut.split(","):
-        entree = entree.strip()
-        if not entree or ":" not in entree:
-            continue
-        username, _, fournisseur = entree.partition(":")
-        username = username.strip().lower()
-        fournisseur = fournisseur.strip().lower()
-        if username and fournisseur:
-            routage[username] = fournisseur
-    return routage
-
-
-def chosen(action: str, username: str | None = None) -> str:
+def chosen(action: str) -> str:
     """Le fournisseur d'une action : le sien, celui de toutes, ou le défaut.
 
-    Pour l'action TTS uniquement, `RSSRESUME_TTS_PROVIDER_MAP` peut router un
-    profil précis vers un fournisseur dédié (ex. `adrib:pockettts`). Les autres
-    profils et les autres actions ignorent ce routage.
+    Ne sert plus pour la synthèse vocale : la voix se choisit par la clé « voix »
+    du document de profil, résolue dans le registre (`registre_voix`, repli sur
+    `VOIX_DEFAUT`) — voir `llm.base.for_action`. `RSSRESUME_TTS_PROVIDER_MAP`
+    n'est plus lu.
     """
-    if action == TTS and username:
-        routage = _tts_provider_map()
-        if username.strip().lower() in routage:
-            return routage[username.strip().lower()]
     return (
         _env(ENV_PROVIDER_TEMPLATE.format(action=action.upper()))
         or _env(ENV_PROVIDER)
@@ -274,24 +300,43 @@ def describe() -> dict:
 
     Décrit l'environnement et non les objets injectés : c'est bien le réglage lu au
     lancement que le journal doit fixer, pour que deux journaux se comparent.
+
+    Pour la synthèse vocale, la voix se choisit par profil (clé « voix » du
+    document) : le journal décrit le repli, celle que recevrait un profil sans
+    choix, et liste les voix disponibles.
     """
     vu: dict = {}
     for action in ACTIONS:
+        if action == TTS:
+            registre = registre_voix()
+            defaut = registre.get(VOIX_DEFAUT)
+            if defaut is None:
+                vu[action] = {
+                    "fournisseur": None,
+                    "actif": False,
+                    "voix": None,
+                    "erreur": f"voix de repli « {VOIX_DEFAUT} » absente du registre",
+                }
+                continue
+            reglages = settings(defaut.fournisseur)
+            vu[action] = {
+                "fournisseur": reglages.name,
+                "actif": reglages.configured,
+                "modele": reglages.voice.model,
+                "voix": defaut.voice,
+                "repli": VOIX_DEFAUT,
+                "voix_disponibles": sorted(registre),
+            }
+            continue
         reglages = settings(chosen(action))
         entree = {"fournisseur": reglages.name, "actif": reglages.configured}
-        if action == TTS:
-            entree["modele"] = reglages.voice.model
-            entree["voix"] = reglages.voice.voice
-        else:
-            try:
-                entree["modele"] = reglages.call(action).model
-            except ProviderError:
-                # Un fichier externe (`RSSRESUME_PROVIDERS_FILE`) peut décrire un
-                # fournisseur qui ignore une action ajoutée depuis. Le journal le dit
-                # au lieu de faire échouer la journée sur sa propre description.
-                entree["modele"] = None
-                entree["actif"] = False
-            vu[action] = entree
-            continue
+        try:
+            entree["modele"] = reglages.call(action).model
+        except ProviderError:
+            # Un fichier externe (`RSSRESUME_PROVIDERS_FILE`) peut décrire un
+            # fournisseur qui ignore une action ajoutée depuis. Le journal le dit
+            # au lieu de faire échouer la journée sur sa propre description.
+            entree["modele"] = None
+            entree["actif"] = False
         vu[action] = entree
     return vu

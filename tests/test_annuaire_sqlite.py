@@ -70,7 +70,7 @@ class AnnuaireSqliteTests(Base):
         self.assertEqual(
             {"id": fiche.id, "username": "bea", "profil": "Veille", "stack": ["Traefik"],
              "email": ["b@example.com"], "prenom": "Bea", "securite": "exploitant",
-             "gabarit": None, "desactive": False, "modifie_le": relue.modifie_le},
+             "voix": "", "gabarit": None, "desactive": False, "modifie_le": relue.modifie_le},
             relue.complet_json(),
         )
         self.assertEqual("Veille", self.annuaire.profil("bea").texte)

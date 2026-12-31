@@ -10,7 +10,8 @@ import {
 	type CategoriesProposees,
 	type Gabarit,
 	type Profil,
-	type ProfilSaisi
+	type ProfilSaisi,
+	type Voix
 } from '#lib/profil.js';
 import { hierUtc } from '#lib/journee.js';
 import { ErreurApi } from '#lib/server/api-resume.js';
@@ -47,10 +48,11 @@ async function lireProfil(username: string): Promise<{ profil: Profil | null; er
 export const load: PageServerLoad = async ({ locals, url }) => {
 	const utilisateur = exigerConnexion(locals.utilisateur, url);
 	const ctx = contexte();
-	const [{ profil, erreur }, categories, gabarits] = await Promise.all([
+	const [{ profil, erreur }, categories, gabarits, voix] = await Promise.all([
 		lireProfil(utilisateur.username),
 		auMieux<CategoriesProposees | null>(ctx.api.listerCategories(utilisateur.username), null),
-		auMieux<Gabarit[]>(ctx.api.listerGabarits(), [])
+		auMieux<Gabarit[]>(ctx.api.listerGabarits(), []),
+		auMieux<Voix[]>(ctx.api.listerVoix(), [])
 	]);
 
 	// « Repartir d'un gabarit » : un simple GET, qui pré-remplit sans rien enregistrer.
@@ -78,6 +80,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		erreur,
 		enAttente: ctx.destinataires.enAttente(utilisateur.id),
 		categories,
+		voix,
 		gabarits: gabarits.map(({ metier, libelle, profil: texte }) => ({ metier, libelle, profil: texte }))
 	};
 };

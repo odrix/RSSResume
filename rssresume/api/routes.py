@@ -25,6 +25,7 @@ from rssresume.annuaire_sqlite import (
 from rssresume.apercu import ServiceApercu
 from rssresume.api.sorties import Sorties, date_valide
 from rssresume.desabonnement import Demande, Desabonnement, JetonInvalide
+from rssresume.llm import providers as fournisseurs
 from rssresume.profil import CLE_DESACTIVE, ChampInvalide, username_valide, valider_username
 from rssresume.redigest import Redigesteur
 from rssresume.retours import LIMITE_LISTE_RETOURS, JourneeVisee, LienRetour, Retour
@@ -593,6 +594,35 @@ class RouteGabarits(Route):
         requete.repondre_json(200, [gabarit.en_json() for gabarit in self.gabarits])
 
 
+class RouteVoix(Route):
+    """`/api/v1/voix` : les voix que la page profil propose au choix.
+
+    La liste vient du registre (`_voix` de providers.json), pas d'une liste
+    dupliquée côté site : ajouter une voix au registre la rend choisissable
+    partout, y compris dans la validation du document. Chaque entrée expose le
+    nom (ce que la clé « voix » du profil porte), le libellé à afficher et le
+    fournisseur qui la rend.
+    """
+
+    motif = re.compile(re.escape(PREFIXE) + r"/voix")
+    methodes = ("GET",)
+
+    def get(self, requete, *parametres):
+        registre = fournisseurs.registre_voix()
+        requete.repondre_json(
+            200,
+            [
+                {
+                    "nom": voix.nom,
+                    "label": voix.label,
+                    "fournisseur": voix.fournisseur,
+                    "defaut": voix.nom == fournisseurs.VOIX_DEFAUT,
+                }
+                for voix in registre.values()
+            ],
+        )
+
+
 class RouteCategoriesProposees(Route):
     """`/api/v1/profils/{username}/categories` : les catégories que la page profil propose.
 
@@ -743,6 +773,7 @@ ROUTES = (
     RouteAudio,
     RoutePassage,
     RouteGabarits,
+    RouteVoix,
     RouteCategoriesProposees,
     RouteConsultation,
     RouteEcoute,

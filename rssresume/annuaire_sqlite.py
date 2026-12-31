@@ -39,6 +39,7 @@ from rssresume.profil import (
     CLE_PRENOM,
     CLE_PROFIL,
     CLE_SECURITE,
+    CLE_VOIX,
     SECURITE_PAR_DEFAUT,
     Annuaire,
     Profil,
@@ -231,6 +232,9 @@ class Fiche:
             # Un document écrit avant la clé ne la porte pas : il est servi au défaut, et
             # c'est le défaut que le site doit montrer.
             "securite": self.document.get(CLE_SECURITE, SECURITE_PAR_DEFAUT.value),
+            # Toujours servie : vide quand le profil ne choisit pas, c'est le repli
+            # (« marie ») que le run appliquera, et le site montre « par défaut ».
+            "voix": self.document.get(CLE_VOIX, ""),
             # Toujours servie, `null` quand le profil n'a pas été construit d'un gabarit :
             # l'administration affiche alors « N/A » plutôt qu'un libellé trompeur.
             "gabarit": self.document.get(CLE_GABARIT),
@@ -251,7 +255,7 @@ class Fiche:
 #: de POST ou PUT peut porter, validé ensuite par `profil_depuis_dict`.
 CLEFS_DU_FORMAT = (
     CLE_PROFIL, CLE_STACK, CLE_EMAIL, CLE_PRENOM, CLE_SECURITE, CLE_AXES, CLE_CATEGORIES,
-    CLE_FLUX_EXCLUS, CLE_GABARIT, CLE_DESACTIVE,
+    CLE_FLUX_EXCLUS, CLE_GABARIT, CLE_DESACTIVE, CLE_VOIX,
 
 )
 
@@ -338,6 +342,9 @@ def document_normalise(
         document[CLE_EMAIL] = list(profil.emails)
     document[CLE_PRENOM] = profil.prenom
     document[CLE_SECURITE] = profil.securite.value
+    # La voix s'omet quand le profil ne choisit pas : le run appliquera le repli.
+    if profil.voix:
+        document[CLE_VOIX] = profil.voix
     if profil.axes.sont_declares:
         document[CLE_AXES] = profil.axes.en_document()
     if profil.categories is not None:

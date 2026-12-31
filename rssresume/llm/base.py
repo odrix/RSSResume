@@ -15,6 +15,7 @@ courtes. Un troisième fournisseur, c'est un fichier de plus et un bloc dans
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import urllib.error
@@ -369,15 +370,47 @@ def build(settings: Settings) -> LLMProvider:
     return classes[settings.name](settings)
 
 
-def for_action(action: str, username: str | None = None) -> LLMProvider | None:
+def for_action(action: str, voix: str = "") -> LLMProvider | None:
     """Le fournisseur d'une action, `None` si sa clé d'API est absente.
 
     `None` n'est pas une erreur : c'est ce qui fait retomber le résumé sur l'extractif
     local et la synthèse sur `espeak`. Chaque action a son fournisseur, donc sa propre
     clé, une action sans clé n'emprunte jamais celle d'une autre.
 
-    `username` ne sert que pour l'action TTS : `RSSRESUME_TTS_PROVIDER_MAP` peut
-    router un profil précis vers un fournisseur dédié (ex. `adrib:pockettts`).
-    """ 
-    settings = providers.settings(providers.chosen(action, username=username))
+    Pour la synthèse vocale, `voix` est le nom choisi dans le document de profil :
+    il désigne une entrée du registre (`providers.registre_voix`), qui dit quel
+    fournisseur rend la voix et sous quel identifiant. Vide, ou inconnue du
+    registre, repli sur `providers.VOIX_DEFAUT` (« marie ») avec un avertissement :
+    le digest du matin ne doit pas échouer pour un réglage de voix.
+    """
+    if action == TTS:
+        return _pour_voix(voix)
+    settings = providers.settings(providers.chosen(action))
     return build(settings) if settings.configured else None
+
+
+def _pour_voix(nom: str) -> LLMProvider | None:
+    """Le fournisseur de synthèse de la voix nommée, réglé pour la rendre."""
+    registre = providers.registre_voix()
+    if providers.VOIX_DEFAUT not in registre:
+        raise providers.ProviderError(
+            f"La voix de repli « {providers.VOIX_DEFAUT} » manque du registre « _voix » "
+            "de providers.json : aucune synthèse vocale n'est possible."
+        )
+    nom = (nom or "").strip().lower() or providers.VOIX_DEFAUT
+    entree = registre.get(nom)
+    if entree is None:
+        logger.warning(
+            "Voix « %s » inconnue du registre (disponibles : %s) : repli sur « %s ».",
+            nom,
+            ", ".join(sorted(registre)) or "aucune",
+            providers.VOIX_DEFAUT,
+        )
+        entree = registre[providers.VOIX_DEFAUT]
+    reglages = providers.settings(entree.fournisseur)
+    # Seule la voix change : modèle, format et plafond d'entrée restent ceux du
+    # bloc « tts » du fournisseur qui la rend.
+    reglages = dataclasses.replace(
+        reglages, voice=dataclasses.replace(reglages.voice, voice=entree.voice)
+    )
+    return build(reglages) if reglages.configured else None

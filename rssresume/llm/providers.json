@@ -10,16 +10,39 @@
     "Qui fait quoi se choisit dans l'environnement : RSSRESUME_PROVIDER pour tout,",
     "RSSRESUME_<ACTION>_PROVIDER pour une action seule (RSSRESUME_TTS_PROVIDER...).",
     "",
-    "Routage par profil (TTS uniquement) : RSSRESUME_TTS_PROVIDER_MAP au format",
-    "username:fournisseur,username:fournisseur,… Ex. adrib:pockettts route le profil",
-    "adrib vers le moteur pocket-tts auto-heberge, les autres restent sur le fournisseur",
-    "declere par RSSRESUME_TTS_PROVIDER.",
+    "Voix au choix (TTS) : la section _voix declare chaque voix avec le fournisseur",
+    "qui la rend. Le document de profil porte sa voix a la cle « voix » ; vide ou",
+    "inconnue au demarrage, repli sur « marie ». RSSRESUME_TTS_PROVIDER_MAP n'est",
+    "plus lu : c'est la cle « voix » du profil qui decide.",
     "",
     "Le fournisseur pockettts est auto-heberge (Scaleway Serverless Container) :",
     "requires_api_key: true — il faut POCKETTTS_API_KEY pour qu'il soit actif.",
     "En production, surcharger base_url via RSSRESUME_PROVIDERS_FILE avec l'URL",
     "Scaleway du container. Voir tts-engine/README.md pour le deploiement."
   ],
+  "_voix": {
+    "_pourquoi": "Les voix que le profil peut choisir (cle « voix » du document). Chaque entrée nomme le fournisseur qui la rend et l'identifiant de voix à lui envoyer ; le modèle, le format et le plafond d'entrée restent ceux du bloc « tts » du fournisseur. « marie » est le repli quand le profil ne choisit pas. La clé commence par _ : ce n'est pas un fournisseur.",
+    "marie": {
+      "fournisseur": "mistral",
+      "voice": "fr_marie_curious",
+      "label": "Marie"
+    },
+    "henri": {
+      "fournisseur": "pockettts",
+      "voice": "henri",
+      "label": "Henri"
+    },
+    "louise": {
+      "fournisseur": "pockettts",
+      "voice": "louise",
+      "label": "Louise"
+    },
+    "estelle": {
+      "fournisseur": "pockettts",
+      "voice": "estelle",
+      "label": "Estelle"
+    }
+  },
   "openai": {
     "label": "OpenAI",
     "base_url": "https://api.openai.com/v1",

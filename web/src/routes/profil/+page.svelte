@@ -20,7 +20,7 @@
 	/** Les champs sous lesquels un refus s'affiche. Un refus d'un autre champ, ou d'une
 	 * section que la page ne montre pas (les adresses de réception), reste un message en
 	 * tête de page. */
-	const CHAMPS_AFFICHES = ['profil', 'prenom', 'securite', 'stack', 'axes'];
+	const CHAMPS_AFFICHES = ['profil', 'prenom', 'securite', 'voix', 'stack', 'axes'];
 
 	// Après un refus, la page réaffiche ce qui a été saisi, pas ce qui est en base.
 	const saisieRefusee = $derived(form && 'saisie' in form ? form.saisie : null);
@@ -32,6 +32,8 @@
 	);
 
 	const categoriesProposees = $derived(categoriesACocher(data.categories));
+	/** La voix de repli du registre, pour libeller l'option « Par défaut ». */
+	const voixDefaut = $derived(data.voix.find((voix) => voix.defaut) ?? null);
 	const champRefuse = $derived.by(() => {
 		if (!form || !('champ' in form) || !form.champ) return null;
 		const affiches = categoriesProposees.length ? [...CHAMPS_AFFICHES, 'categories'] : CHAMPS_AFFICHES;
@@ -237,6 +239,30 @@
 		/>
 		{#if erreurDe('prenom')}<span class="erreur-champ">{erreurDe('prenom')}</span>{/if}
 	</label>
+
+	{#if data.voix.length}
+		<div class="champ">
+			<label for="voix">Voix de lecture</label>
+			<span class="aide">
+				Celle qui lira votre résumé audio. « Par défaut » suit le réglage du service
+				{voixDefaut ? ` (${voixDefaut.label})` : ''}.
+			</span>
+			<select
+				id="voix"
+				name="voix"
+				aria-invalid={erreurDe('voix') ? 'true' : undefined}
+				aria-describedby={erreurDe('voix') ? 'erreur-voix' : undefined}
+			>
+				<option value="" selected={(source?.voix ?? '') === ''}>
+					Par défaut{voixDefaut ? ` — ${voixDefaut.label}` : ''}
+				</option>
+				{#each data.voix.filter((voix) => !voix.defaut) as voix (voix.nom)}
+					<option value={voix.nom} selected={(source?.voix ?? '') === voix.nom}>{voix.label}</option>
+				{/each}
+			</select>
+			{#if erreurDe('voix')}<span class="erreur-champ" id="erreur-voix">{erreurDe('voix')}</span>{/if}
+		</div>
+	{/if}
 
 	<div class="champ">
 		<label for="profil">Profil de veille</label>

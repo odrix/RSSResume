@@ -46,46 +46,61 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual("openai", providers.chosen(providers.DIGEST))
 
 
-class TtsRoutingTests(unittest.TestCase):
-    """Le routage TTS par profil : `RSSRESUME_TTS_PROVIDER_MAP` (ex. adrib:pockettts)."""
+class RegistreVoixTests(unittest.TestCase):
+    """Le registre des voix (section « _voix » de providers.json) et sa résolution."""
 
-    @mock.patch.dict(os.environ, {"RSSRESUME_TTS_PROVIDER_MAP": "adrib:pockettts"}, clear=True)
-    def test_a_routed_profile_gets_its_own_tts_provider(self):
-        self.assertEqual("pockettts", providers.chosen(providers.TTS, username="adrib"))
+    def test_le_registre_lit_les_voix_et_leur_fournisseur(self):
+        registre = providers.registre_voix()
+        self.assertEqual({"marie", "henri", "louise", "estelle"}, set(registre))
+        self.assertEqual("mistral", registre["marie"].fournisseur)
+        self.assertEqual("fr_marie_curious", registre["marie"].voice)
+        self.assertEqual("pockettts", registre["louise"].fournisseur)
+        self.assertEqual("louise", registre["louise"].voice)
 
-    @mock.patch.dict(
-        os.environ,
-        {"RSSRESUME_TTS_PROVIDER_MAP": "adrib:pockettts", "RSSRESUME_TTS_PROVIDER": "mistral"},
-        clear=True,
-    )
-    def test_an_unrouted_profile_keeps_the_default_tts_provider(self):
-        self.assertEqual("mistral", providers.chosen(providers.TTS, username="bob"))
-        self.assertEqual("mistral", providers.chosen(providers.TTS))
+    @mock.patch.dict(os.environ, {"POCKETTTS_API_KEY": "cle"}, clear=True)
+    def test_une_voix_du_registre_donne_son_fournisseur_regle_pour_elle(self):
+        provider = llm.for_action(providers.TTS, voix="henri")
+        self.assertIsInstance(provider, PocketTTsProvider)
+        self.assertEqual("henri", provider.voice.voice)
+        # Modèle et plafond d'entrée restent ceux du bloc « tts » du fournisseur.
+        self.assertEqual("pocket-tts", provider.voice.model)
 
-    @mock.patch.dict(os.environ, {"RSSRESUME_TTS_PROVIDER_MAP": "adrib:pockettts"}, clear=True)
-    def test_the_routing_only_touches_tts(self):
-        """Un profil routé pour la voix note et résume toujours chez le fournisseur par défaut."""
-        self.assertEqual("openai", providers.chosen(providers.SCORING, username="adrib"))
-        self.assertEqual("openai", providers.chosen(providers.DIGEST, username="adrib"))
+    @mock.patch.dict(os.environ, {"MISTRAL_API_KEY": "cle"}, clear=True)
+    def test_sans_choix_le_repli_est_marie(self):
+        provider = llm.for_action(providers.TTS, voix="")
+        self.assertIsInstance(provider, MistralProvider)
+        self.assertEqual("fr_marie_curious", provider.voice.voice)
 
-    @mock.patch.dict(os.environ, {"RSSRESUME_TTS_PROVIDER_MAP": " Adrib : PocketTTS "}, clear=True)
-    def test_the_map_parsing_ignores_case_and_spaces(self):
-        self.assertEqual({"adrib": "pockettts"}, providers._tts_provider_map())
-        self.assertEqual("pockettts", providers.chosen(providers.TTS, username="ADRIb"))
+    @mock.patch.dict(os.environ, {"MISTRAL_API_KEY": "cle"}, clear=True)
+    def test_une_voix_inconnue_replie_sur_marie_avec_avertissement(self):
+        with self.assertLogs("rssresume.llm.base", level="WARNING") as journal:
+            provider = llm.for_action(providers.TTS, voix="bidon")
+        self.assertIsInstance(provider, MistralProvider)
+        self.assertIn("bidon", journal.output[0])
+        self.assertIn("marie", journal.output[0])
 
-    @mock.patch.dict(
-        os.environ,
-        {"RSSRESUME_TTS_PROVIDER_MAP": "adrib, bob:mistral, :pockettts, carol:, ,dave:pockettts"},
-        clear=True,
-    )
-    def test_malformed_entries_are_ignored(self):
-        """Sans `:`, sans nom ou sans fournisseur : l'entrée est ignorée, pas fatale au lancement."""
-        self.assertEqual({"bob": "mistral", "dave": "pockettts"}, providers._tts_provider_map())
+    def test_une_entree_sans_fournisseur_est_une_erreur_de_configuration(self):
+        surcharge = {"_voix": {"fantome": {"voice": "x"}}}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            chemin = pathlib.Path(tmpdir) / "providers.json"
+            chemin.write_text(json.dumps(surcharge), encoding="utf-8")
+            with mock.patch.dict(
+                os.environ, {providers.ENV_PROVIDERS_FILE: str(chemin)}, clear=True
+            ):
+                with self.assertRaises(providers.ProviderError):
+                    providers.registre_voix()
 
-    @mock.patch.dict(os.environ, {}, clear=True)
-    def test_without_the_variable_nobody_is_routed(self):
-        self.assertEqual({}, providers._tts_provider_map())
-        self.assertEqual("openai", providers.chosen(providers.TTS, username="adrib"))
+    def test_un_fichier_externe_peut_ajouter_une_voix(self):
+        surcharge = {"_voix": {"paul": {"fournisseur": "mistral", "voice": "fr_pierre_calm"}}}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            chemin = pathlib.Path(tmpdir) / "providers.json"
+            chemin.write_text(json.dumps(surcharge), encoding="utf-8")
+            with mock.patch.dict(
+                os.environ, {providers.ENV_PROVIDERS_FILE: str(chemin)}, clear=True
+            ):
+                registre = providers.registre_voix()
+                self.assertIn("paul", registre)
+                self.assertIn("marie", registre)  # le livré reste fusionné dessous
 
 
 class SettingsTests(unittest.TestCase):
@@ -173,13 +188,16 @@ class FactoryTests(unittest.TestCase):
 
     @mock.patch.dict(
         os.environ,
-        {"RSSRESUME_TTS_PROVIDER_MAP": "adrib:pockettts", "POCKETTTS_API_KEY": "cle"},
+        {"POCKETTTS_API_KEY": "cle"},
         clear=True,
     )
-    def test_a_routed_profile_gets_the_pockettts_adapter(self):
-        """Bout en bout : le profil routé reçoit l'adaptateur pockettts, les autres rien."""
-        self.assertIsInstance(llm.for_action(providers.TTS, username="adrib"), PocketTTsProvider)
-        self.assertIsNone(llm.for_action(providers.TTS, username="bob"))
+    def test_une_voix_pocket_donne_l_adaptateur_pockettts(self):
+        """Bout en bout : la voix choisie reçoit l'adaptateur de son fournisseur."""
+        provider = llm.for_action(providers.TTS, voix="louise")
+        self.assertIsInstance(provider, PocketTTsProvider)
+        self.assertEqual("louise", provider.voice.voice)
+        # Une voix dont le fournisseur n'a pas de clé ne construit rien.
+        self.assertIsNone(llm.for_action(providers.TTS, voix="marie"))
 
     @mock.patch.dict(os.environ, {}, clear=True)
     def test_without_any_key_nothing_is_built(self):

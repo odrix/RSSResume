@@ -145,7 +145,7 @@ class ProfilsTests(ServeurTestCase):
         statut, cree = self.json("POST", "/api/v1/profils", self.BEA)
         self.assertEqual(201, statut)
         self.assertEqual(
-            {"id", "username", "profil", "stack", "email", "prenom", "securite", "gabarit", "desactive", "modifie_le"},
+            {"id", "username", "profil", "stack", "email", "prenom", "securite", "voix", "gabarit", "desactive", "modifie_le"},
             set(cree),
         )
         self.assertEqual(("bea", "Veille", ["Traefik"], ["b@example.com"], "Bea"),
@@ -270,6 +270,23 @@ class ProfilsTests(ServeurTestCase):
 
         self.assertEqual(422, statut)
         self.assertIn("securite", corps["erreur"])
+
+    def test_an_unknown_voice_is_unprocessable_and_names_the_field(self):
+        self.json("POST", "/api/v1/profils", self.BEA)
+
+        statut, corps = self.json("PUT", "/api/v1/profils/bea", {"voix": "bidon"})
+
+        self.assertEqual(422, statut)
+        self.assertEqual("voix", corps["champ"])
+
+    def test_a_voice_is_written_and_read_back(self):
+        self.json("POST", "/api/v1/profils", self.BEA)
+
+        statut, _ = self.json("PUT", "/api/v1/profils/bea", {"voix": "Louise"})
+        self.assertEqual(200, statut)
+        statut, lu = self.json("GET", "/api/v1/profils/bea")
+        self.assertEqual(200, statut)
+        self.assertEqual("louise", lu["voix"])
 
     def test_a_refusal_names_the_faulty_field(self):
         self.json("POST", "/api/v1/profils", self.BEA)
@@ -1163,6 +1180,23 @@ class GabaritsApiTests(ServeurTestCase):
             {"architecte", "cto", "developpeur", "ops", "dsi", "rssi", "chef-de-projet", "qa", "po-pm", "designer"},
             metiers,
         )
+
+
+class VoixApiTests(ServeurTestCase):
+    """`GET /api/v1/voix` expose le registre des voix à la page profil."""
+
+    def test_the_voices_endpoint_returns_the_registry(self):
+        statut, voix = self.json("GET", "/api/v1/voix")
+
+        self.assertEqual(200, statut)
+        self.assertEqual({"marie", "henri", "louise", "estelle"}, {v["nom"] for v in voix})
+        marie = next(v for v in voix if v["nom"] == "marie")
+        self.assertTrue(marie["defaut"])
+        self.assertEqual("mistral", marie["fournisseur"])
+        louise = next(v for v in voix if v["nom"] == "louise")
+        self.assertFalse(louise["defaut"])
+        self.assertEqual("pockettts", louise["fournisseur"])
+        self.assertTrue(all(v["label"] for v in voix))
 
 
 class CategoriesApiTests(ServeurTestCase):
